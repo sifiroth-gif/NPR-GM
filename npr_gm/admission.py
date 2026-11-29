@@ -32,8 +32,25 @@ def private_input(path):
     require("private_data" in p.parts[:-1],"private input required")
     return p
 
+def strict_json(text):
+    def unique(pairs):
+        out={}
+        for k,v in pairs:
+            require(k not in out,"duplicate JSON key")
+            out[k]=v
+        return out
+    def invalid_constant(_):
+        raise ValueError("nonfinite JSON value")
+    return json.loads(text,object_pairs_hook=unique,parse_constant=invalid_constant)
+
+def private_bytes(path):
+    return private_input(path).read_bytes()
+
+def parse_rows(raw):
+    return [strict_json(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+
 def read_private(path):
-    return read_rows(private_input(path).read_text(encoding="utf-8"))
+    return parse_rows(private_bytes(path))
 
 def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -201,11 +218,18 @@ def admit(candidates,plan,reviews,holdout_rows,plan_sha,mode):
     return out,{"mode":mode,"approved_train":len(out),"approved_dev":sum(s=="dev" and m==mode for s,m in approved),"approved_total":len(approved)}
 
 def load_admitted(candidates_path,plan_path,reviews_path,holdout_path,plan_sha,mode):
-    plan_path=private_input(plan_path)
-    require(file_hash(plan_path)==plan_sha,"plan file checksum mismatch")
-    plan=json.loads(plan_path.read_text(encoding="utf-8"))
+    plan_raw=private_bytes(plan_path)
+    require(hashlib.sha256(plan_raw).hexdigest()==plan_sha,"plan file checksum mismatch")
+    plan=strict_json(plan_raw.decode("utf-8"))
+    candidates_raw=private_bytes(candidates_path)
+    reviews_raw=private_bytes(reviews_path)
     holdout=load_private(private_input(holdout_path),HOLDOUT_SHA)
-    return admit(read_private(candidates_path),plan,read_private(reviews_path),holdout,plan_sha,mode)
+    rows,summary=admit(parse_rows(candidates_raw),plan,parse_rows(reviews_raw),holdout,plan_sha,mode)
+    summary.update(candidate_file_sha256=hashlib.sha256(candidates_raw).hexdigest(),
+                   review_file_sha256=hashlib.sha256(reviews_raw).hexdigest(),
+                   plan_sha256=plan_sha,holdout_sha256=HOLDOUT_SHA,
+                   rendered_train_sha256=digest(canonical(rows)))
+    return rows,summary
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -218,14 +242,14 @@ def main():
     if a.cmd=="prepare-public":
         rows=public_candidates();write_jsonl(private_output(a.output),rows);print(json.dumps({"candidates":len(rows),"approved":0}))
     elif a.cmd=="freeze":
-        plan=freeze_plan(read_private(a.candidates),json.loads(private_input(a.assignments).read_text(encoding="utf-8")),json.loads(private_input(a.applicability).read_text(encoding="utf-8")))
+        plan=freeze_plan(read_private(a.candidates),strict_json(private_input(a.assignments).read_text(encoding="utf-8")),strict_json(private_input(a.applicability).read_text(encoding="utf-8")))
         out=private_output(a.output)
         with out.open("x",encoding="utf-8") as f:json.dump(plan,f,ensure_ascii=False,sort_keys=True,indent=2)
         print(json.dumps({"groups":len(plan["groups"]),"plan_sha256":file_hash(out),"approved":0}))
     elif a.cmd=="review-template":
-        path=private_input(a.plan)
-        require(file_hash(path)==a.plan_sha256,"plan file checksum mismatch")
-        rows=review_template(json.loads(path.read_text(encoding="utf-8")),a.plan_sha256)
+        raw=private_bytes(a.plan)
+        require(hashlib.sha256(raw).hexdigest()==a.plan_sha256,"plan file checksum mismatch")
+        rows=review_template(strict_json(raw.decode("utf-8")),a.plan_sha256)
         write_jsonl(private_output(a.output),rows);print(json.dumps({"review_templates":len(rows),"approved":0}))
     else:
         rows,summary=load_admitted(a.candidates,a.plan,a.reviews,a.holdout,a.plan_sha256,a.mode)

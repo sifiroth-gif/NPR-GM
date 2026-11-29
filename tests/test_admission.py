@@ -1,6 +1,11 @@
 import copy
+import json
+import hashlib
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
-from npr_gm.admission import public_candidates,freeze_plan,review_template,admit,HOLDOUT_SHA
+from npr_gm.admission import public_candidates,freeze_plan,review_template,admit,HOLDOUT_SHA,load_admitted,strict_json
 
 class AdmissionTests(unittest.TestCase):
     def setUp(self):
@@ -69,3 +74,31 @@ class AdmissionTests(unittest.TestCase):
         from npr_gm.prefetch_experiment import CASES
         self.rows[0]["row"]["spec"]["player"]=CASES[0][1]
         with self.assertRaises(ValueError):freeze_plan(self.rows,self.assign,self.app)
+
+    def test_strict_json(self):
+        for bad in ('{"x":1,"x":2}', '{"x":NaN}'):
+            with self.assertRaises(ValueError):strict_json(bad)
+    def test_file_bound_export_and_frozen_holdout(self):
+        hold=dict(self.hold[0],id="private-fixture",split="holdout",source="original_synthetic",manual_criteria=["fixture"],allowed_facts=[],required_facts=[],allowed_actions=[],required_actions=[],clock_min=0,clock_max=1,forbidden_text=[])
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/"private_data";root.mkdir()
+            candidates=root/"pool.jsonl";reviews=root/"reviews.jsonl";plan=root/"plan.json";holdout=root/"holdout.jsonl"
+            def write_rows(path,rows):
+                path.write_text("".join(json.dumps(r,ensure_ascii=False)+"\n" for r in rows),encoding="utf-8")
+            def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+            write_rows(candidates,self.rows);write_rows(holdout,[hold])
+            with patch("npr_gm.admission.HOLDOUT_SHA",sha(holdout)):
+                newplan=freeze_plan(self.rows,self.assign,self.app)
+                plan.write_text(json.dumps(newplan),encoding="utf-8")
+                plan_sha=sha(plan)
+                for review in self.reviews:
+                    review.update(plan_sha256=plan_sha,holdout_sha256=sha(holdout))
+                write_rows(reviews,self.reviews)
+                out,receipt=load_admitted(candidates,plan,reviews,holdout,plan_sha,"prefetch")
+                self.assertEqual(len(out),1)
+                self.assertEqual(receipt["candidate_file_sha256"],sha(candidates))
+                self.assertEqual(receipt["review_file_sha256"],sha(reviews))
+                self.assertEqual(receipt["holdout_sha256"],sha(holdout))
+                with self.assertRaises(ValueError):load_admitted(candidates,plan,reviews,holdout,"f"*64,"prefetch")
+                holdout.write_text("{}\n",encoding="utf-8")
+                with self.assertRaises(ValueError):load_admitted(candidates,plan,reviews,holdout,plan_sha,"prefetch")

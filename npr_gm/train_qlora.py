@@ -186,8 +186,7 @@ def run(a,rows):
         "gpu":torch.cuda.get_device_name(),"vram_total":total,"vram_free_start":free,
         "peak_allocated":torch.cuda.max_memory_allocated(),"peak_reserved":torch.cuda.max_memory_reserved(),
         "trainable_parameters":sum(p.numel() for p in params),"target_modules":targets,
-        "input_sha256":None if a.smoke else sha(a.candidates),"review_sha256":None if a.smoke else sha(a.reviews),
-        "plan_sha256":None if a.smoke else a.plan_sha256,"holdout_sha256":None if a.smoke else sha(a.holdout),
+        "admission":None if a.smoke else a.admission_receipt,
         "packages":{k:importlib.metadata.version(k) for k in ("torch","transformers","peft","bitsandbytes","accelerate")},
         "adapter_sha256":sha(out/"adapter"/"adapter_model.safetensors")}
     with (out/"receipt.json").open("x",encoding="utf-8") as f: json.dump(receipt,f,indent=2,ensure_ascii=False)
@@ -205,7 +204,7 @@ def main():
     if a.smoke: rows=smoke_messages()
     else:
         from .admission import load_admitted
-        rows,_=load_admitted(a.candidates,a.admission_plan,a.reviews,a.holdout,a.plan_sha256,a.contract)
+        rows,a.admission_receipt=load_admitted(a.candidates,a.admission_plan,a.reviews,a.holdout,a.plan_sha256,a.contract)
     if "private_data" not in a.output.resolve().parts: raise ValueError("Output must remain private")
     print(json.dumps({"mode":"smoke" if a.smoke else "reviewed_pilot","examples":len(rows),"run":a.run,"steps":a.steps,"max_length":a.max_length}))
     if a.run: run(a,rows)

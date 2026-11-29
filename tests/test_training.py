@@ -72,3 +72,13 @@ class TrainTests(unittest.TestCase):
         class Bad(FakeTokenizer):
             def apply_chat_template(self,messages,**kwargs):return [8] if len(messages)==2 else [1,2]
         with self.assertRaises(ValueError):encode_targets(Bad(),smoke_messages()[0]["messages"],10)
+
+    def test_legacy_flags_no_longer_authorize_pilot(self):
+        a=self.args();a.smoke=False;a.reviewed="legacy.jsonl";a.split_map="split.json"
+        with self.assertRaises(ValueError):validate_args(a)
+    def test_new_gate_args_and_smoke_separation(self):
+        a=self.args()
+        for k in ("candidates","admission_plan","plan_sha256","holdout","reviews","contract"):
+            setattr(a,k,"fixture")
+        with self.assertRaises(ValueError):validate_args(a)
+        a.smoke=False;validate_args(a)
