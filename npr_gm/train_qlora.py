@@ -98,8 +98,13 @@ def validate_args(a):
         raise ValueError("Outside bounded pilot configuration")
     if a.smoke and (a.steps>3 or a.accum!=1):
         raise ValueError("Smoke limited to 3 optimizer steps, accumulation 1")
-    if not a.smoke and (not a.reviewed or not a.split_map):
-        raise ValueError("Reviewed data and explicit group split required")
+    admission_fields=("candidates","admission_plan","plan_sha256","holdout","reviews","contract")
+    if not a.smoke and not all(getattr(a,k,None) for k in admission_fields):
+        raise ValueError("Frozen admission plan, independent reviews and pinned private holdout required")
+    if not a.smoke and (a.reviewed or a.split_map or getattr(a,"structured",False)):
+        raise ValueError("Legacy flag-only pilot disabled; use admission contract")
+    if a.smoke and any(getattr(a,k,None) for k in admission_fields):
+        raise ValueError("Smoke must not include admission data")
     if a.smoke and getattr(a,'structured',False):
         raise ValueError('Structured pilot is separate from tooling smoke')
     if a.smoke and (a.reviewed or a.split_map):
@@ -177,11 +182,12 @@ def run(a,rows):
     receipt={"status":"smoke_only_not_for_deployment" if a.smoke else "pilot_trained_not_evaluated",
         "model":a.model,"revision":a.revision,"steps":a.steps,"accum":a.accum,"seed":a.seed,"lr":a.lr,
         "max_length":a.max_length,"dialogues":len(rows),"examples":len(encoded),"masking":"separate_final_assistant_continuations","losses":losses,"dtype":str(dtype),
-        "training_contract":"structured_sandbox_1" if a.structured else "prose_or_smoke",
+        "training_contract":"smoke" if a.smoke else a.contract,
         "gpu":torch.cuda.get_device_name(),"vram_total":total,"vram_free_start":free,
         "peak_allocated":torch.cuda.max_memory_allocated(),"peak_reserved":torch.cuda.max_memory_reserved(),
         "trainable_parameters":sum(p.numel() for p in params),"target_modules":targets,
-        "input_sha256":None if a.smoke else sha(a.reviewed),"split_sha256":None if a.smoke else sha(a.split_map),
+        "input_sha256":None if a.smoke else sha(a.candidates),"review_sha256":None if a.smoke else sha(a.reviews),
+        "plan_sha256":None if a.smoke else a.plan_sha256,"holdout_sha256":None if a.smoke else sha(a.holdout),
         "packages":{k:importlib.metadata.version(k) for k in ("torch","transformers","peft","bitsandbytes","accelerate")},
         "adapter_sha256":sha(out/"adapter"/"adapter_model.safetensors")}
     with (out/"receipt.json").open("x",encoding="utf-8") as f: json.dump(receipt,f,indent=2,ensure_ascii=False)
@@ -192,10 +198,14 @@ def main():
     p.add_argument("--revision",required=True);p.add_argument("--reviewed",type=Path);p.add_argument("--split-map",type=Path)
     p.add_argument("--output",type=Path,required=True);p.add_argument("--smoke",action="store_true");p.add_argument("--run",action="store_true")
     p.add_argument("--structured",action="store_true",help="Use separately reviewed structured sandbox dialogues")
-    p.add_argument("--max-length",type=int,default=512);p.add_argument("--steps",type=int,default=3);p.add_argument("--accum",type=int,default=1)
+    p.add_argument("--candidates",type=Path);p.add_argument("--admission-plan",type=Path);p.add_argument("--plan-sha256");p.add_argument("--holdout",type=Path);p.add_argument("--reviews",type=Path);p.add_argument("--contract",choices=["prose","prefetch","legacy"])
+    p.add_argument("--max-length",type=int,default=1024);p.add_argument("--steps",type=int,default=3);p.add_argument("--accum",type=int,default=1)
     p.add_argument("--lr",type=float,default=1e-4);p.add_argument("--seed",type=int,default=42)
     a=p.parse_args();validate_args(a)
-    rows=smoke_messages() if a.smoke else prepare_rows(a.reviewed,a.split_map,structured=a.structured)
+    if a.smoke: rows=smoke_messages()
+    else:
+        from .admission import load_admitted
+        rows,_=load_admitted(a.candidates,a.admission_plan,a.reviews,a.holdout,a.plan_sha256,a.contract)
     if "private_data" not in a.output.resolve().parts: raise ValueError("Output must remain private")
     print(json.dumps({"mode":"smoke" if a.smoke else "reviewed_pilot","examples":len(rows),"run":a.run,"steps":a.steps,"max_length":a.max_length}))
     if a.run: run(a,rows)
