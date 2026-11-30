@@ -1,0 +1,21 @@
+{
+  "diagnostic": "runtime_context_smoke_v1",
+  "tokenizer_revision": "bbaaae1f57d79c7bf696d619ffbbb0c2c8e5ef98",
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "hf_prompt_tokens": 218,
+  "server_preflight_tokens": 218,
+  "server_usage_prompt_tokens": 218,
+  "completion_tokens": 13,
+  "finish_reason": "stop",
+  "index_unchanged": true,
+  "raw_output_saved": false,
+  "semantic_review": false,
+  "training": false,
+  "committed": false,
+  "source_run": 46388099647,
+  "source_commit": "a70a02eee9c162c0dbaa0f41a6aea85cfd4e08cf",
+  "unit_run": 46388099886,
+  "runtime_build": 12678,
+  "gguf_revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+}
