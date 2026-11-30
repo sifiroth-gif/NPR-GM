@@ -6,10 +6,11 @@ import argparse
 import hashlib
 import json
 import random
+import statistics
 import tempfile
 import time
 from pathlib import Path
-from .memory_index import MemoryIndex,Anchor,GENESIS
+from .memory_index import MemoryIndex,Anchor,GENESIS,digest
 from .memory_projection import Snapshot,Fact,Evidence,need,ProjectionError
 from .episode_memory import Event,Delivery
 from .context_assembly import Grants,Budget,qwen_counter
@@ -120,7 +121,7 @@ def run(count,legacy_generate,bound_generate):
                          "input":legacy["context"],"request":c["request"],"criteria":c["criteria"],
                          "applicable_soft":c["soft"],"scene":scene,
                          "review_status":"pending"})
-                    key.append({"review_id":bid,"case":c["id"],"arm":arm,
+                    key.append({"review_id":bid,"case":c["id"],"arm":arm,"review_sha256":digest(review[-1]),
                         "accepted":not errors,"errors":errors,"seconds":elapsed,
                         "prompt_tokens":count(messages(legacy)) if arm=="flat" else context.bound.packet.input_tokens})
     rng.shuffle(review);rng.shuffle(key)
@@ -128,25 +129,49 @@ def run(count,legacy_generate,bound_generate):
         "cases":len(rows),"attempts":len(key),"accepted":{a:sum(k["accepted"] for k in key if k["arm"]==a)
           for a in ("flat","bound")},"semantic_review":False,"training":False,"published":False}
 
+def structural_summary(key):
+    """Only allowlisted diagnostics. No text, review IDs, or review key in CI."""
+    return {arm:{"attempts":sum(r["arm"]==arm for r in key),
+                 "accepted":sum(r["arm"]==arm and r["accepted"] for r in key),
+                 "median_seconds":statistics.median(r["seconds"] for r in key if r["arm"]==arm),
+                 "cases":[{"case":r["case"],"accepted":r["accepted"],
+                           "errors":r["errors"],"seconds":r["seconds"],"prompt_tokens":r["prompt_tokens"]}
+                          for r in sorted(key,key=lambda r:r["case"]) if r["arm"]==arm]}
+            for arm in ("flat","bound")}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model",required=True)
     p.add_argument("--endpoint",default="http://127.0.0.1:8080/v1/chat/completions")
-    p.add_argument("--review",type=Path,required=True)
-    p.add_argument("--key",type=Path,required=True)
+    p.add_argument("--review",type=Path)
+    p.add_argument("--key",type=Path)
+    p.add_argument("--aggregate-only",action="store_true",help="Discard scenes and key; print structural results only")
     a=p.parse_args()
-    review_path=private_output(a.review);key_path=private_output(a.key)
-    need(review_path!=key_path and not review_path.exists() and not key_path.exists(),"semantic_pair_output_exists")
+    if a.aggregate_only:
+        need(a.review is None and a.key is None,"semantic_pair_output_conflict")
+    else:
+        need(a.review is not None and a.key is not None,"semantic_pair_output_required")
+        review_path=private_output(a.review);key_path=private_output(a.key)
+        need(review_path!=key_path and not review_path.exists() and not key_path.exists(),"semantic_pair_output_exists")
     from huggingface_hub import snapshot_download
     from transformers import AutoTokenizer
     directory=Path(snapshot_download(MODEL,revision=REVISION,allow_patterns=FILES,token=False))
     tok=AutoTokenizer.from_pretrained(directory,local_files_only=True,trust_remote_code=False)
-    with review_path.open("x",encoding="utf-8") as out,key_path.open("x",encoding="utf-8") as mapping:
-        review,key,receipt=run(qwen_counter(tok),
+    def experiment():
+        return run(qwen_counter(tok),
              lambda c:legacy_call(c,model=a.model,endpoint=a.endpoint),
              lambda i,c,k,l:bound_call(i,c,k,model=a.model,endpoint=a.endpoint,label=l))
-        for row in review:out.write(json.dumps(row,ensure_ascii=False)+"\n")
-        for row in key:mapping.write(json.dumps(row,ensure_ascii=False)+"\n")
+    if a.aggregate_only:
+        review,key,receipt=experiment()
+        receipt["structural"]=structural_summary(key)
+        receipt["raw_output_saved"]=False
+        receipt["review_available"]=False
+        del review,key
+    else:
+        with review_path.open("x",encoding="utf-8") as out,key_path.open("x",encoding="utf-8") as mapping:
+            review,key,receipt=experiment()
+            for row in review:out.write(json.dumps(row,ensure_ascii=False)+"\n")
+            for row in key:mapping.write(json.dumps(row,ensure_ascii=False)+"\n")
     print(json.dumps(receipt,sort_keys=True),flush=True)
 
 if __name__=="__main__":main()
