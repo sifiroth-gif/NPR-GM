@@ -21,7 +21,7 @@ class CognitiveExperimentTests(unittest.TestCase):
             self.assertTrue(set(c["required"])<={r["id"] for x in b["evidence"] for r in x["records"]}|{r["id"] for r in b["episodes"]})
     def test_exact_gate(self):
         c=load()[0][0];p=prompts(c,count)["selected"]
-        raw=json.dumps({"status":c["status"],"answer":c["answer"],"facts_used":c["required"],"scene":"Реплика."})
+        raw=json.dumps({"status":c["status"],"answer":c["answer"],"facts_used":c["required"],"scene":"Реплика."},ensure_ascii=False)
         self.assertEqual(check(c,raw,p),[])
         self.assertEqual(check(c,"{}",p),["schema"])
         self.assertIn("forbidden_marker",check(c,raw.replace("Реплика.",c["forbidden"][0]),p))
