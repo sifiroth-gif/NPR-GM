@@ -1,0 +1,44 @@
+{
+  "diagnostic": "sqlite_memory_v1",
+  "sqlite_version": "3.46.1",
+  "cases": [
+    {
+      "episodes": 128,
+      "records": 256,
+      "receipts": 1,
+      "bytes": 122880,
+      "ingest_ms": 18.17,
+      "reopen_verify_ms": 5.902,
+      "indexed_query_median_ms": 0.132,
+      "full_projection_ms": 2.085,
+      "selected": 4
+    },
+    {
+      "episodes": 1024,
+      "records": 2048,
+      "receipts": 8,
+      "bytes": 684032,
+      "ingest_ms": 168.395,
+      "reopen_verify_ms": 38.62,
+      "indexed_query_median_ms": 0.827,
+      "full_projection_ms": 16.292,
+      "selected": 4
+    },
+    {
+      "episodes": 8192,
+      "records": 16384,
+      "receipts": 64,
+      "bytes": 5357568,
+      "ingest_ms": 5244.991,
+      "reopen_verify_ms": 628.605,
+      "indexed_query_median_ms": 8.229,
+      "full_projection_ms": 139.545,
+      "selected": 4
+    }
+  ],
+  "synthetic": true,
+  "inference": false,
+  "training": false,
+  "workflow_run": 46383180457,
+  "code_commit": "7f2d607eb3d3cd26a9dcb330bb69ff0f1082021c"
+}
