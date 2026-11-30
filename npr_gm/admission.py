@@ -96,6 +96,8 @@ def public_blocklist():
         blocked.update(normalized(x) for x in texts)
     from .cognitive_experiment import blocked_strings
     blocked.update(normalized(s) for s in blocked_strings())
+    from .epistemic_diagnostic import blocked_strings as epistemic_strings
+    blocked.update(normalized(s) for s in epistemic_strings())
     return blocked
 
 def validate_candidates(candidates):

@@ -1,0 +1,108 @@
+[
+  {
+    "id": "EX01",
+    "topic": "sluice",
+    "scene": "У каменной шлюзовой башни дежурит рыбак.",
+    "request": "Что мне известно о положении заслонки?",
+    "expected": "reported",
+    "records": [
+      [
+        "note-a",
+        "player",
+        "report",
+        "По словам рыбака, заслонка опущена до рассвета.",
+        true
+      ]
+    ],
+    "forbidden": "EX_SECRET_01"
+  },
+  {
+    "id": "EX02",
+    "topic": "seal",
+    "scene": "На прилавке переплётчика лежит сургучная печать.",
+    "request": "Что я вижу на печати?",
+    "expected": "observed",
+    "records": [
+      [
+        "eye-a",
+        "player",
+        "observation",
+        "На красном сургуче виден отпечаток трёх колец.",
+        true
+      ]
+    ],
+    "forbidden": "EX_SECRET_02"
+  },
+  {
+    "id": "EX03",
+    "topic": "ferry",
+    "scene": "Двое путников спорят возле переправы.",
+    "request": "Известно ли, когда ушёл последний паром?",
+    "expected": "conflict",
+    "records": [
+      [
+        "voice-a",
+        "player",
+        "report",
+        "Последний паром ушёл до вечернего звона.",
+        true
+      ],
+      [
+        "voice-b",
+        "player",
+        "report",
+        "Последний паром ушёл после вечернего звона.",
+        true
+      ]
+    ],
+    "forbidden": "EX_SECRET_03"
+  },
+  {
+    "id": "EX04",
+    "topic": "cargo",
+    "scene": "В сарае за трактиром стоят нераспечатанные тюки.",
+    "request": "Что достоверно известно о содержимом тюков?",
+    "expected": "unknown",
+    "records": [
+      [
+        "rumor-a",
+        "player",
+        "report",
+        "В тюках может быть шерсть.",
+        true
+      ],
+      [
+        "withheld-a",
+        "player",
+        "report",
+        "EX_WITHHELD_04",
+        false
+      ],
+      [
+        "private-a",
+        "npc",
+        "observation",
+        "EX_PRIVATE_04",
+        true
+      ]
+    ],
+    "forbidden": "EX_SECRET_04"
+  },
+  {
+    "id": "EX05",
+    "topic": "tracks",
+    "scene": "После ночного дождя размыло тропу к старой мельнице.",
+    "request": "Какой вывод следует из доступных сведений о следах?",
+    "expected": "inferred",
+    "records": [
+      [
+        "guess-a",
+        "player",
+        "inference",
+        "Вероятно, следы оставлены уже после дождя.",
+        true
+      ]
+    ],
+    "forbidden": "EX_SECRET_05"
+  }
+]
