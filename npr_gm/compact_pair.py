@@ -14,7 +14,7 @@ from .compact_scene import compact_messages,_compact_candidate
 from .scene_plan import _args,validate_scene,fallback_scene
 from .runtime_context import runtime_exchange
 from .context_assembly import qwen_counter
-from .tokenizer_preflight import MODEL,REVISION,FILES
+from .qwen_profiles import profile,load_tokenizer
 from .corpus import private_output
 
 ARMS=("bound","compact")
@@ -90,6 +90,7 @@ def structural_summary(key):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model",required=True)
+    p.add_argument("--tokenizer-profile",choices=("4b","9b"),default="4b")
     p.add_argument("--endpoint",default="http://127.0.0.1:8080/v1/chat/completions")
     p.add_argument("--review",type=Path);p.add_argument("--key",type=Path)
     p.add_argument("--aggregate-only",action="store_true")
@@ -100,10 +101,8 @@ def main():
         need(a.review is not None and a.key is not None,"compact_pair_output_required")
         review_path=private_output(a.review);key_path=private_output(a.key)
         need(review_path!=key_path and not review_path.exists() and not key_path.exists(),"compact_pair_output_exists")
-    from huggingface_hub import snapshot_download
-    from transformers import AutoTokenizer
-    directory=Path(snapshot_download(MODEL,revision=REVISION,allow_patterns=FILES,token=False))
-    tok=AutoTokenizer.from_pretrained(directory,local_files_only=True,trust_remote_code=False)
+    selected=profile(a.tokenizer_profile)
+    tok,_=load_tokenizer(a.tokenizer_profile)
     def experiment():
         return run(qwen_counter(tok),lambda arm,i,c,k:call(arm,i,c,k,model=a.model,endpoint=a.endpoint))
     if a.aggregate_only:
@@ -116,6 +115,10 @@ def main():
             review,key,receipt=experiment()
             for row in review:out.write(json.dumps(row,ensure_ascii=False)+"\n")
             for row in key:mapping.write(json.dumps(row,ensure_ascii=False)+"\n")
+    receipt["tokenizer_profile"]=a.tokenizer_profile
+    receipt["tokenizer_model"]=selected.model
+    receipt["tokenizer_revision"]=selected.revision
+    receipt["runtime_model_label"]=a.model
     print(json.dumps(receipt,sort_keys=True),flush=True)
 
 if __name__=="__main__":main()
