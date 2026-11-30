@@ -1,0 +1,6 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $os=Get-CimInstance Win32_OperatingSystem; $cpu=@(Get-CimInstance Win32_Processor | ForEach-Object {$_.Name.Trim()}); $drive=[System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot((Get-Location).Path)); $gpu=@(); if(Get-Command nvidia-smi -ErrorAction SilentlyContinue){$gpu=@(& nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader,nounits 2>$null); if($LASTEXITCODE -ne 0){$gpu=@('query_failed')}}; $py='not_detected'; if(Get-Command py -ErrorAction SilentlyContinue){$py=(& py --version 2>$null | Out-String).Trim()}; $git='not_detected'; if(Get-Command git -ErrorAction SilentlyContinue){$git=(& git --version 2>$null | Out-String).Trim()}; [ordered]@{os=$os.Caption; os_arch=$os.OSArchitecture; cpu=$cpu; logical_cpus=[Environment]::ProcessorCount; ram_gib=[math]::Round($os.TotalVisibleMemorySize/1MB,2); ram_available_gib=[math]::Round($os.FreePhysicalMemory/1MB,2); disk_free_gib=[math]::Round($drive.AvailableFreeSpace/1GB,2); gpu_columns='name,total_MiB,free_MiB,driver'; nvidia=$gpu; python=$py; git=$git} | ConvertTo-Json -Depth 4"
+if errorlevel 1 echo Diagnostic failed. Use the manual commands in START_HERE_LOCAL.md.
+pause
