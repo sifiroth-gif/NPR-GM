@@ -1,0 +1,73 @@
+{
+  "diagnostic": "lab_pipeline_v1",
+  "dataset_sha256": "855249e143356098e07b02ea99bbbce4d4c9641605c3124473d38dd57121dfe3",
+  "rows": [
+    {
+      "turn": 1,
+      "structured": false,
+      "accepted": false,
+      "error": "epistemic_candidate_schema",
+      "hf_prompt_tokens": 623,
+      "seconds": 26.803,
+      "fallback_complete": true,
+      "receipt_unchanged": true,
+      "resources": 5,
+      "minute": 5
+    },
+    {
+      "turn": 1,
+      "structured": true,
+      "accepted": true,
+      "error": null,
+      "hf_prompt_tokens": 623,
+      "seconds": 33.989,
+      "fallback_complete": true,
+      "receipt_unchanged": true,
+      "resources": 5,
+      "minute": 5
+    },
+    {
+      "turn": 2,
+      "structured": true,
+      "accepted": true,
+      "error": null,
+      "hf_prompt_tokens": 683,
+      "seconds": 29.557,
+      "fallback_complete": true,
+      "receipt_unchanged": true,
+      "resources": 5,
+      "minute": 10
+    },
+    {
+      "turn": 2,
+      "structured": false,
+      "accepted": false,
+      "error": "epistemic_candidate_schema",
+      "hf_prompt_tokens": 683,
+      "seconds": 41.319,
+      "fallback_complete": true,
+      "receipt_unchanged": true,
+      "resources": 5,
+      "minute": 10
+    }
+  ],
+  "turns": 2,
+  "plain_accepted": 0,
+  "structured_accepted": 2,
+  "reopened": true,
+  "semantic_review": false,
+  "training": false,
+  "published": false,
+  "raw_output_saved": false,
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "tokenizer_revision": "bbaaae1f57d79c7bf696d619ffbbb0c2c8e5ef98",
+  "window": 4096,
+  "max_tokens": 256,
+  "source_run": 46393101419,
+  "source_commit": "dffee54441e7a621984b64edc1a788a978a4311f",
+  "unit_run": 46393101475,
+  "workflow_conclusion": "success",
+  "runtime_build": 12678,
+  "gguf_revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+}
