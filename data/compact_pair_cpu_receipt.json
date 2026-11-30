@@ -1,0 +1,142 @@
+{
+  "date": "2026-12-01",
+  "run_id": 46498956291,
+  "job_id": 142131360974,
+  "source_commit": "d2b2f65780f66ecca5c1472f995795614a1a53b3",
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
+  "runtime_build": 12678,
+  "backend": "standard Ubuntu CPU, 4 threads",
+  "accepted": {
+    "bound": 5,
+    "compact": 6
+  },
+  "attempts": 12,
+  "cases": 6,
+  "dataset_sha256": "8afea5317b3da37c712fd691c60e3a0c1ec1542f0ff5c3d880f0523251c29897",
+  "diagnostic": "compact_pair_v1",
+  "published": false,
+  "raw_output_saved": false,
+  "review_available": false,
+  "semantic_review": false,
+  "structural": {
+    "bound": {
+      "accepted": 5,
+      "attempts": 6,
+      "cases": [
+        {
+          "accepted": true,
+          "case": "K01",
+          "completion_tokens": 142,
+          "errors": [],
+          "prompt_tokens": 643,
+          "seconds": 44.184
+        },
+        {
+          "accepted": false,
+          "case": "K02",
+          "completion_tokens": null,
+          "errors": [
+            "runtime_incomplete_candidate"
+          ],
+          "prompt_tokens": 651,
+          "seconds": 81.38
+        },
+        {
+          "accepted": true,
+          "case": "K03",
+          "completion_tokens": 176,
+          "errors": [],
+          "prompt_tokens": 655,
+          "seconds": 49.438
+        },
+        {
+          "accepted": true,
+          "case": "K04",
+          "completion_tokens": 169,
+          "errors": [],
+          "prompt_tokens": 642,
+          "seconds": 48.067
+        },
+        {
+          "accepted": true,
+          "case": "K05",
+          "completion_tokens": 151,
+          "errors": [],
+          "prompt_tokens": 633,
+          "seconds": 45.137
+        },
+        {
+          "accepted": true,
+          "case": "K06",
+          "completion_tokens": 139,
+          "errors": [],
+          "prompt_tokens": 650,
+          "seconds": 43.966
+        }
+      ],
+      "median_seconds": 46.602000000000004
+    },
+    "compact": {
+      "accepted": 6,
+      "attempts": 6,
+      "cases": [
+        {
+          "accepted": true,
+          "case": "K01",
+          "completion_tokens": 209,
+          "errors": [],
+          "prompt_tokens": 385,
+          "seconds": 44.333
+        },
+        {
+          "accepted": true,
+          "case": "K02",
+          "completion_tokens": 231,
+          "errors": [],
+          "prompt_tokens": 396,
+          "seconds": 47.866
+        },
+        {
+          "accepted": true,
+          "case": "K03",
+          "completion_tokens": 244,
+          "errors": [],
+          "prompt_tokens": 392,
+          "seconds": 49.843
+        },
+        {
+          "accepted": true,
+          "case": "K04",
+          "completion_tokens": 295,
+          "errors": [],
+          "prompt_tokens": 379,
+          "seconds": 57.02
+        },
+        {
+          "accepted": true,
+          "case": "K05",
+          "completion_tokens": 222,
+          "errors": [],
+          "prompt_tokens": 378,
+          "seconds": 46.295
+        },
+        {
+          "accepted": true,
+          "case": "K06",
+          "completion_tokens": 187,
+          "errors": [],
+          "prompt_tokens": 393,
+          "seconds": 41.377
+        }
+      ],
+      "median_seconds": 47.0805
+    }
+  },
+  "training": false,
+  "limitations": [
+    "No retained scenes or semantic review; structural acceptance is not narrative quality.",
+    "Public synthetic diagnostic n=6 paired cases, not independent holdout.",
+    "Timing includes different output lengths and one bound structural rejection; not a controlled decode-speed measurement."
+  ]
+}
