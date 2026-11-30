@@ -59,14 +59,28 @@ def runtime_exchange(index,bound,*,current_anchor,player_id,grants,count,max_tok
     Never truncate, retry, fall back, or return a candidate after mismatch.
     Only a trusted local server and caller are supported.
     """
+    args=dict(current_anchor=current_anchor,player_id=player_id,grants=grants,
+              count=count,max_tokens=max_tokens)
+    def guard():
+        messages=checked_messages(index,bound,**args)
+        return messages,bound.packet.input_tokens,bound.window
+    return _runtime_exchange(guard,model=model,endpoint=endpoint,timeout=timeout,
+                             max_tokens=max_tokens,structured=structured)
+
+def _runtime_exchange(guard,*,model,endpoint,timeout,max_tokens,structured):
+    """Internal transport shared by verified host projections.
+    guard rebuilds and checks the exact messages, token count and window.
+    It is not a public arbitrary-prompt or remote-server interface.
+    """
     base=_base(endpoint)
     need(isinstance(model,str) and bool(model.strip()) and len(model)<=256
          and type(timeout) is int and 1<=timeout<=180
          and type(max_tokens) is int and 1<=max_tokens<=1024 and type(structured) is bool,"runtime_invalid_config")
-    args=dict(current_anchor=current_anchor,player_id=player_id,grants=grants,
-              count=count,max_tokens=max_tokens)
-    messages=checked_messages(index,bound,**args)
-    expected=bound.packet.input_tokens
+    messages,expected,window=guard()
+    need(type(expected) is int and expected>0 and expected+max_tokens<=window,
+         "context_generation_budget")
+    def recheck():
+        need(guard()==(messages,expected,window),"runtime_prompt_changed")
     body={"model":model,"messages":messages,"temperature":0.2,"seed":42,
         "max_tokens":max_tokens,"stream":False,"cache_prompt":False,
         "chat_template_kwargs":{"enable_thinking":False}}
@@ -78,14 +92,14 @@ def runtime_exchange(index,bound,*,current_anchor,player_id,grants,count,max_tok
     n=before.get("input_tokens")
     need(type(n) is int and n==expected,"runtime_preflight_count_mismatch")
     # The index may have advanced while the server counted the prompt.
-    checked_messages(index,bound,**args)
+    recheck()
     response=_post(opener,base+CHAT,payload,timeout)
-    checked_messages(index,bound,**args)
+    recheck()
     usage=response.get("usage")
     need(isinstance(usage,dict),"runtime_usage_missing")
     p,c=usage.get("prompt_tokens"),usage.get("completion_tokens")
     need(type(p) is int and p==expected,"runtime_actual_count_mismatch")
-    need(type(c) is int and 1<=c<=max_tokens and p+c<=bound.window,
+    need(type(c) is int and 1<=c<=max_tokens and p+c<=window,
          "runtime_completion_budget")
     choices=response.get("choices")
     need(isinstance(choices,list) and len(choices)==1 and isinstance(choices[0],dict),
