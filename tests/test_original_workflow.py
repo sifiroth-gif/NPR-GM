@@ -76,3 +76,10 @@ class OriginalWorkflowTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(m))
         with self.assertRaisesRegex(ProjectionError,"original_quote_mismatch"):self.dry()
         self.assertFalse(self.index.exists())
+    def test_approval_bound_to_destination(self):
+        self.approve();d=self.dry()
+        other=self.private/"other.sqlite"
+        with self.assertRaisesRegex(ProjectionError,"original_workflow_approval_mismatch"):
+            apply(**self.common,index=other,approval=d["approval"])
+        self.assertFalse(other.exists())
+        self.assertFalse(self.index.exists())

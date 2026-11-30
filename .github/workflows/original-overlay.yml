@@ -37,3 +37,5 @@ jobs:
         run: python -m npr_gm.original_overlay_smoke --code-root "$RUNNER_TEMP/npr-original-code"
       - name: Run original memory integration smoke
         run: python -m npr_gm.original_memory_smoke --code-root "$RUNNER_TEMP/npr-original-code"
+      - name: Run local review CLI smoke
+        run: python -m npr_gm.original_workflow_smoke --code-root "$RUNNER_TEMP/npr-original-code"

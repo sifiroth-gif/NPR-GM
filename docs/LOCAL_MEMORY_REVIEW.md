@@ -25,7 +25,7 @@ BASE — синхронизированная контрольная точка 
 python -m npr_gm.original_workflow --root /local/isolated-state --code-root /local/npr-code --manifest /local/private_data/review.json dry-run --index /local/private_data/memory.sqlite
 ```
 
-Dry-run валидирует все аннотации и пробный импорт в временный индекс. Если индекс существует, проверяется его копия; файл назначения не меняется. Результат — счётчики и approval, связанный с байтами манифеста и состоянием индекса. После проверки явно передать полученный approval:
+Dry-run валидирует все аннотации и пробный импорт в временный индекс. Если индекс существует, проверяется его копия; файл назначения не меняется. Результат — счётчики и approval, связанный с байтами манифеста, путём назначения и состоянием индекса. После проверки явно передать полученный approval:
 
 ```sh
 python -m npr_gm.original_workflow --root /local/isolated-state --code-root /local/npr-code --manifest /local/private_data/review.json apply --index /local/private_data/memory.sqlite --approval APPROVAL

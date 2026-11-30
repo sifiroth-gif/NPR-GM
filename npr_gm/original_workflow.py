@@ -99,6 +99,10 @@ def _target_signature(path):
     # Read-only file fingerprint, never open the original SQLite for writing.
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 
+def _approval(sha,prior,target):
+    # Also bind the selected destination, including when it does not yet exist.
+    return hashlib.sha256(json.dumps([sha,prior,str(target)],separators=(",",":")).encode()).hexdigest()
+
 def _invoke(path,root,m,reviews,project):
     return import_local(path,campaign=m["campaign"],root=root,base_commit=m["base"],
         head_commit=m["head"],player_id=m["player"],reviews=reviews,project=project)
@@ -118,7 +122,7 @@ def dry_run(*,root,code_root,manifest,index,project):
     need(_target_signature(target)==prior,"original_workflow_index_changed")
     # Bind exact manifest bytes and existing target content. A subsequent
     # import after a crash requires a new dry run of the remaining prefix.
-    approval=hashlib.sha256(json.dumps([sha,prior],separators=(",",":")).encode()).hexdigest()
+    approval=_approval(sha,prior,target)
     return {"dry_run":True,"manifest_sha256":sha,"approval":approval,
             "would_append":r.appended,"would_replay":r.replayed,
             "projected_records":r.projected_records,"reviewed_turns":r.reviewed_turns,
@@ -131,7 +135,7 @@ def apply(*,root,code_root,manifest,index,approval,project):
     need(approval==check["approval"],"original_workflow_approval_mismatch")
     m,sha,reviews=_load_review(root=root,code_root=code_root,manifest=manifest,project=project)
     prior=_target_signature(target)
-    expected=hashlib.sha256(json.dumps([sha,prior],separators=(",",":")).encode()).hexdigest()
+    expected=_approval(sha,prior,target)
     need(expected==approval,"original_workflow_approval_mismatch")
     r=_invoke(target,root,m,reviews,project)
     return {"imported":True,"appended":r.appended,"replayed":r.replayed,
