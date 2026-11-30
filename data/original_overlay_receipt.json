@@ -1,0 +1,21 @@
+{
+  "chakra": 39,
+  "diagnostic": "original_overlay_v1",
+  "dice_count": 12,
+  "engine_revision": "3cb0fb1fdbadad44d632dc9adf16699fd239b2dd",
+  "full_fold": false,
+  "git_unchanged": true,
+  "old_must_cleared": true,
+  "ooc_clock_unchanged": true,
+  "published": false,
+  "raw_output_saved": false,
+  "receipts": 2,
+  "stale_npc_removed": true,
+  "source_run": 46395963952,
+  "source_commit": "1601cd475221dfcf40e7065e72d8912df02a8e92",
+  "unit_run": 46395963902,
+  "failed_prior_run": 46395800160,
+  "workflow_conclusion": "success",
+  "code_only": true,
+  "synthetic": true
+}
