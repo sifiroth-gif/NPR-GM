@@ -27,6 +27,7 @@ class NPCSpec:
     goals:tuple
     options:tuple
     authorized:tuple
+    relationship_evidence:tuple=()
 
 @dataclass(frozen=True)
 class NPCDecision:
@@ -116,7 +117,7 @@ class LabPipeline:
         resources=self.initial_resources if prior is None else prior.resources
         completed=set(() if prior is None else prior.completed_intents)
         snap=Snapshot(expected.revision,expected.minute)
-        memory,_=self.index.projection(expected,snap)
+        memory,episodes=self.index.projection(expected,snap)
         # Reuse the sandbox's authorization, source and resource gates. It is
         # ephemeral; its receipt cannot mutate the persistent world by itself.
         engine=Sandbox(resources=resources,clock=expected.minute,sources=sources,outcomes=outcomes)
@@ -133,7 +134,8 @@ class LabPipeline:
              and len({n.actor for n in npcs})==len(npcs)
              and isinstance(intents,tuple) and isinstance(decisions,tuple),"lab_invalid_npc_plan")
         ranks={n.actor:rank_options(memory,snap,actor=n.actor,player_id=self.player_id,
-                   goals=n.goals,options=n.options,authorized=n.authorized) for n in npcs}
+                   goals=n.goals,options=n.options,authorized=n.authorized,episodes=episodes,
+                   relationship_evidence=n.relationship_evidence) for n in npcs}
         agenda=due_intents(snap,resolved["clock"],intents,player_id=self.player_id)["agenda"]
         need(all(i.id not in completed or i.status!="pending" for i in intents),"lab_intent_replay")
         due={i["id"]:i for i in agenda}
