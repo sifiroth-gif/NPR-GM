@@ -102,6 +102,13 @@ class EpistemicTests(unittest.TestCase):
         b=replace(self.bound,packet=packet,prompt_digest=digest(packet.messages()))
         with self.assertRaisesRegex(ProjectionError,"epistemic_contract_changed"):
             validate_draft(self.db,b,self.raw(),**self.args())
+    def test_unexpected_prompt_field_rejected_even_with_redigest(self):
+        body=self.body();body["extra"]="hidden data"
+        packet=replace(self.bound.packet,_user=json.dumps(body,ensure_ascii=False))
+        packet=replace(packet,input_tokens=self.count(packet.messages()))
+        b=replace(self.bound,packet=packet,prompt_digest=digest(packet.messages()))
+        with self.assertRaisesRegex(ProjectionError,"epistemic_context_changed"):
+            validate_draft(self.db,b,self.raw(),**self.args())
     def test_stale_and_changed_topics(self):
         with self.assertRaisesRegex(ProjectionError,"epistemic_evidence_changed"):
             validate_draft(self.db,self.bound,self.raw(),**self.args(topics=("gate",)))

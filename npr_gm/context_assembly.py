@@ -154,8 +154,11 @@ def publication_messages(packet):
     """Narrow interface for a future player-facing transport. Not prose validation."""
     need(type(packet) is Packet and packet.audience=="player" and packet._system in (PLAYER_SYSTEM,EPISTEMIC_SYSTEM),
          "internal_context_not_publishable")
-    body=json.loads(packet._user)
-    need(isinstance(body,dict) and (packet._system==EPISTEMIC_SYSTEM)==("epistemic_contract" in body),
+    try:
+        body=json.loads(packet._user)
+    except (ValueError,TypeError):
+        need(False,"context_contract_mismatch")
+    need(isinstance(body,dict) and body.get("audience")=="player" and (packet._system==EPISTEMIC_SYSTEM)==("epistemic_contract" in body),
          "context_contract_mismatch")
     return packet.messages()
 

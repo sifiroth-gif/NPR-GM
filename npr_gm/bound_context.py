@@ -32,8 +32,9 @@ def checked_messages(index,bound,*,current_anchor,player_id,grants,count,max_tok
     need(bound.anchor==current_anchor==index.head() and (bound.snapshot.revision,bound.snapshot.minute)==
          (current_anchor.revision,current_anchor.minute),"stale_bound_context")
     need(bound.actor==player_id and bound.grants_digest==digest(asdict(grants)),"context_grants_changed")
+    need(type(bound.packet) is Packet,"invalid_bound_context")
+    need(digest(bound.packet.messages())==bound.prompt_digest,"context_prompt_changed")
     messages=publication_messages(bound.packet)
-    need(digest(messages)==bound.prompt_digest,"context_prompt_changed")
     tokens=count(messages)
     need(type(tokens) is int and tokens==bound.packet.input_tokens,"runtime_prompt_count_mismatch")
     need(type(max_tokens) is int and 1<=max_tokens<=bound.packet.reserved_tokens and tokens+max_tokens<=bound.window,

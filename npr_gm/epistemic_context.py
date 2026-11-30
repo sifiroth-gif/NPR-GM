@@ -88,9 +88,13 @@ def _verified_contract(index,bound,*,current_anchor,player_id,grants,count,max_t
                               grants=grants,count=count,max_tokens=max_tokens)
     need(messages[0]["content"]==EPISTEMIC_SYSTEM,"epistemic_contract_required")
     body=json.loads(messages[1]["content"])
+    need(set(body)=={"schema","audience","minute","scene","request","evidence","episodes","epistemic_contract"}
+         and body["schema"]=="npr-gm-context/1" and body["minute"]==bound.snapshot.minute
+         and text(body["scene"]) and text(body["request"]),"epistemic_context_changed")
     memory,episodes=index.projection(current_anchor,bound.snapshot)
     claims=_claims(memory,player_id,bound.snapshot,topics,grants)
     expected=_contract(claims)
+    need(set(grants.required_evidence)<=set(expected["required_facts"]),"epistemic_mandatory_unavailable")
     # Check full records, not just identifiers. Do not rely on model claims or
     # a caller-supplied status. The bound prompt has the original grant digest.
     visible={e.id:e for e in memory.active_evidence(player_id,bound.snapshot)}
