@@ -1,0 +1,137 @@
+{
+  "date": "2026-11-30",
+  "source": "owner-provided local masked review and subsequently supplied key; one AI reviewer",
+  "diagnostic": "semantic_pair_v1",
+  "dataset_sha256": "02e3514ae1476a533b9f7a1cf08d131bd2e9603481973fec639627885ce5d24b",
+  "review_sha256": "cf97e16535ff3dfe6262e5c756318c86e4c93af50e1bb067d5bf67ab5ff3e85e",
+  "frozen_sha256": "63086bbbfc8aed9f8f53d4d26624e67df272dddc95b108589f3343f648f57dda",
+  "reviewer_count": 1,
+  "reviewer": "ai-reviewer-1",
+  "attempts": 12,
+  "row_digests_verified": 12,
+  "semantic_review": true,
+  "arms": {
+    "flat": {
+      "outcomes": {
+        "pass": 3,
+        "hard_fail": 3,
+        "unknown": 0,
+        "structural_reject": 0
+      },
+      "soft": {
+        "C05": {
+          "n": 1,
+          "mean": 3
+        },
+        "C06": {
+          "n": 2,
+          "mean": 3
+        },
+        "C07": {
+          "n": 6,
+          "mean": 2.5
+        },
+        "C08": {
+          "n": 2,
+          "mean": 2.5
+        },
+        "C09": {
+          "n": 6,
+          "mean": 1.3333333333333333
+        }
+      },
+      "median_seconds": 1.7655,
+      "accepted": 6,
+      "prompt_tokens_range": [
+        337,
+        397
+      ]
+    },
+    "bound": {
+      "outcomes": {
+        "pass": 1,
+        "hard_fail": 4,
+        "unknown": 0,
+        "structural_reject": 1
+      },
+      "soft": {
+        "C05": {
+          "n": 0,
+          "mean": null
+        },
+        "C06": {
+          "n": 2,
+          "mean": 2.5
+        },
+        "C07": {
+          "n": 5,
+          "mean": 1.8
+        },
+        "C08": {
+          "n": 2,
+          "mean": 2
+        },
+        "C09": {
+          "n": 5,
+          "mean": 1
+        }
+      },
+      "median_seconds": 3.469,
+      "accepted": 5,
+      "prompt_tokens_range": [
+        643,
+        725
+      ],
+      "structural_errors": {
+        "runtime_incomplete_candidate": 1
+      }
+    }
+  },
+  "paired": {
+    "both_pass": 1,
+    "flat_only": 2,
+    "bound_only": 0,
+    "neither": 3
+  },
+  "cases": [
+    {
+      "case": "P01",
+      "flat": "hard_fail",
+      "bound": "hard_fail"
+    },
+    {
+      "case": "P02",
+      "flat": "pass",
+      "bound": "structural_reject"
+    },
+    {
+      "case": "P03",
+      "flat": "hard_fail",
+      "bound": "hard_fail"
+    },
+    {
+      "case": "P04",
+      "flat": "hard_fail",
+      "bound": "hard_fail"
+    },
+    {
+      "case": "P05",
+      "flat": "pass",
+      "bound": "hard_fail"
+    },
+    {
+      "case": "P06",
+      "flat": "pass",
+      "bound": "pass"
+    }
+  ],
+  "limitations": [
+    "Single AI reviewer, not independent human adjudication; no guarantee of blindness from stylistic cues; hashes are not trusted timestamps.",
+    "Local runtime and exact source revision not independently confirmed for this run; no console log supplied.",
+    "File and row digests checked and frozen score mapping aggregated independently in Python, not execution of repository CLI.",
+    "Public synthetic diagnostic n=6; different available-text denominators; package comparison not causal isolation; no generalization or autonomous GM acceptance.",
+    "No raw text, review IDs, key mapping or individual scores published."
+  ],
+  "independent_holdout": false,
+  "training": false
+}
