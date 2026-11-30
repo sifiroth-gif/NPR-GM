@@ -1,0 +1,3 @@
+# Preserve exact dataset hashes across Windows/Linux checkouts.
+data/**/*.json text eol=lf
+data/**/*.jsonl text eol=lf
