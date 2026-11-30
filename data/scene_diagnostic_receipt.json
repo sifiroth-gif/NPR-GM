@@ -1,0 +1,53 @@
+{
+  "diagnostic": "scene_context_v1",
+  "dataset_sha256": "2c5465137f3f1ddbadd0a252d14ee91b7446c2e244d50eb7da7f654165bc7441",
+  "rows": [
+    {
+      "case": "SX01",
+      "required_count": 2,
+      "hf_prompt_tokens": 653,
+      "fallback_complete": true,
+      "accepted": false,
+      "error": "epistemic_candidate_schema",
+      "seconds": 43.274,
+      "index_unchanged": true
+    },
+    {
+      "case": "SX02",
+      "required_count": 2,
+      "hf_prompt_tokens": 656,
+      "fallback_complete": true,
+      "accepted": false,
+      "error": "epistemic_candidate_schema",
+      "seconds": 37.508,
+      "index_unchanged": true
+    },
+    {
+      "case": "SX03",
+      "required_count": 1,
+      "hf_prompt_tokens": 599,
+      "fallback_complete": true,
+      "accepted": false,
+      "error": "epistemic_candidate_schema",
+      "seconds": 33.707,
+      "index_unchanged": true
+    }
+  ],
+  "accepted": 0,
+  "n": 3,
+  "semantic_review": false,
+  "training": false,
+  "committed": false,
+  "raw_output_saved": false,
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "tokenizer_revision": "bbaaae1f57d79c7bf696d619ffbbb0c2c8e5ef98",
+  "window": 4096,
+  "max_tokens": 256,
+  "source_run": 46391737153,
+  "source_commit": "8eccdf6ffadc5d67e8c8ab120450ddb156bd1da4",
+  "unit_run": 46391737218,
+  "workflow_conclusion": "failure",
+  "runtime_build": 12678,
+  "gguf_revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+}
