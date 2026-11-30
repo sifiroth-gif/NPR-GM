@@ -1,0 +1,21 @@
+{
+  "appended": 4,
+  "diagnostic": "original_workflow_v1",
+  "dry_run_unchanged": true,
+  "engine_revision": "3cb0fb1fdbadad44d632dc9adf16699fd239b2dd",
+  "full_fold": false,
+  "git_unchanged": true,
+  "model_run": false,
+  "projected_records": 8,
+  "published": false,
+  "replayed": 4,
+  "reviewed_turns": 3,
+  "unreviewed_blocked": true,
+  "wrong_destination_blocked": true,
+  "source_run": 46399540575,
+  "source_commit": "10bfa56fb23ba85dd5b390c7c2da87707393154c",
+  "unit_run": 46399540479,
+  "workflow_conclusion": "success",
+  "code_only": true,
+  "synthetic": true
+}
