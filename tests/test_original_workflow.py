@@ -12,9 +12,9 @@ from test_original_memory import fake
 class OriginalWorkflowTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
-        self.root=Path(tmp.name)/"source";self.root.mkdir()
-        self.code=Path(tmp.name)/"code";self.code.mkdir()
-        self.private=Path(tmp.name)/"private_data"
+        self.root=Path(tmp.name).resolve()/"source";self.root.mkdir()
+        self.code=Path(tmp.name).resolve()/"code";self.code.mkdir()
+        self.private=Path(tmp.name).resolve()/"private_data"
         self.manifest=self.private/"review.json";self.index=self.private/"mem.sqlite"
         self.base,self.head,self.reviews=create_memory_history(self.root)
         self.common=dict(root=self.root,code_root=self.code,manifest=self.manifest,project=fake)

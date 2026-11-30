@@ -13,8 +13,8 @@ from .memory_projection import need
 
 def run(code_root):
     with tempfile.TemporaryDirectory() as tmp:
-        root=Path(tmp)/"source";root.mkdir()
-        private=Path(tmp)/"private_data"
+        root=Path(tmp).resolve()/"source";root.mkdir()
+        private=Path(tmp).resolve()/"private_data"
         manifest=private/"review.json";index=private/"mem.sqlite"
         base,head,reviews=create_memory_history(root)
         cmd=[sys.executable,"-m","npr_gm.original_workflow","--root",str(root),
