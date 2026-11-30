@@ -15,6 +15,7 @@ from .npc_planning import options as rank_options,due_intents
 from .sandbox import Sandbox,Source,Outcome,encode,ContractError
 from .context_assembly import Grants,Budget
 from .narrative_agenda import Consequence
+from .narrative_state import restore as restore_narrative,transition as narrative_transition,KEY as NARRATIVE_KEY
 from .intake import route_request,require_played
 from .scene_plan import build_scene,propose_scene,fallback_scene,review_scene,present_scene
 
@@ -92,6 +93,12 @@ class LabPipeline:
         return Receipt(anchor,self.player_id,data["resources"],data["outcome_id"],
                        data["outcome_delivery"],data["request_hash"],tuple(data["completed_intents"]))
 
+    def narrative_state(self):
+        """Host-only confirmed state; never pass directly to player context."""
+        anchor=self.index.head();snap=Snapshot(anchor.revision,anchor.minute)
+        memory,_=self.index.projection(anchor,snap)
+        return restore_narrative(memory,snap)
+
     def intake(self,request):
         """Classify without touching the model or persistent world.
 
@@ -100,7 +107,8 @@ class LabPipeline:
         return route_request(request)
 
     def resolve(self,expected,*,request,sources,outcomes,selected_outcome,
-                outcome_kind,topics,npcs=(),intents=(),decisions=(),records=()):
+                outcome_kind,topics,npcs=(),intents=(),decisions=(),records=(),
+                new_threads=(),thread_decisions=()):
         """Host explicitly selects the allowed outcome and all due NPC dispositions.
         Resolve only ready unblocked options. Effects are authored/reviewed records
         attached to host decisions, not inferred from goals or model prose.
@@ -155,9 +163,12 @@ class LabPipeline:
             if decision.disposition in ("resolve","cancel"):completed.add(decision.intent_id)
         # Private ledger and reserved IDs are never supplied by a model/host
         # projection batch. Index validates record types, time, IDs and links.
-        need(all(not r.id.startswith(PREFIX) and not (type(r) is Fact and r.key==LEDGER)
+        need(all(not r.id.startswith(PREFIX) and not (type(r) is Fact and r.key in (LEDGER,NARRATIVE_KEY))
                  for r in extra if hasattr(r,"id")),"lab_reserved_record")
         rev=expected.revision+1;minute=resolved["clock"]
+        narrative=narrative_transition(memory,snap,Snapshot(rev,minute),new_threads=new_threads,
+            decisions=thread_decisions,new_facts=tuple(r for r in extra if type(r) is Fact))
+        if narrative is not None:extra.append(narrative)
         delivery_id=PREFIX+"delivery-"+str(rev)
         event_id=PREFIX+"event-"+str(rev)
         request_hash=digest(request)
