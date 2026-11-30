@@ -192,14 +192,15 @@ class LabPipeline:
             already_shown=prepared.already_shown)
 
     def generate(self,prepared,*,count,max_tokens,public_labels,model=None,
-                 endpoint="http://127.0.0.1:8080/v1/chat/completions"):
+                 endpoint="http://127.0.0.1:8080/v1/chat/completions",structured=True):
+        need(type(structured) is bool,"runtime_invalid_config")
         args=self._args(prepared,count,max_tokens)
         safe=fallback_scene(self.index,prepared.context,public_labels=public_labels,**args)
         if model is None:
             return DraftResult("fallback",safe.text,None,None,safe.prompt_digest,False)
         try:
             raw,draft=propose_scene(self.index,prepared.context,model=model,endpoint=endpoint,
-                                     structured=True,**args)
+                                     structured=structured,**args)
         except (ProjectionError,RuntimeError) as exc:
             code=str(exc)
             # Never turn invalid configuration, a stale anchor or a mismatched

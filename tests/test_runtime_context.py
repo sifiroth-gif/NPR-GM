@@ -42,6 +42,19 @@ class RuntimeContextTests(unittest.TestCase):
         self.assertFalse(payload["chat_template_kwargs"]["enable_thinking"])
         self.assertEqual(self.db.head(),self.anchor)
     @patch("npr_gm.runtime_context._post")
+    def test_structured_payload_identical_and_opt_in(self,post):
+        post.side_effect=[{"input_tokens":self.n},self.response]
+        self.run_exchange(structured=True)
+        a,b=[c.args for c in post.call_args_list]
+        self.assertEqual(a[2],b[2])
+        schema=json.loads(a[2])["response_format"]["schema"]
+        self.assertEqual(set(schema["required"]),{"schema","facts_used","episodes_used","scene_draft"})
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(schema["properties"]["schema"]["const"],"npr-gm-epistemic-candidate/1")
+        post.reset_mock();post.side_effect=[{"input_tokens":self.n},self.response]
+        self.run_exchange()
+        self.assertNotIn("response_format",json.loads(post.call_args_list[0].args[2]))
+    @patch("npr_gm.runtime_context._post")
     def test_bad_preflight_no_generation(self,post):
         for value in (None,True,self.n+1,str(self.n)):
             post.reset_mock();post.return_value={"input_tokens":value}

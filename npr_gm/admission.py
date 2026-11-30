@@ -100,6 +100,8 @@ def public_blocklist():
     blocked.update(normalized(s) for s in epistemic_strings())
     from .scene_diagnostic import blocked_strings as scene_strings
     blocked.update(normalized(s) for s in scene_strings())
+    from .lab_diagnostic import blocked_strings as lab_strings
+    blocked.update(normalized(s) for s in lab_strings())
     return blocked
 
 def validate_candidates(candidates):
