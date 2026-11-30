@@ -1,0 +1,122 @@
+{
+  "date": "2026-11-30",
+  "source": "GitHub Actions actual CPU aggregate",
+  "source_commit": "6bd5f872069801118a0e12e73b22cf096a772e7e",
+  "run_id": 46489606142,
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "runtime_build": 12678,
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",
+  "dataset_sha256": "02e3514ae1476a533b9f7a1cf08d131bd2e9603481973fec639627885ce5d24b",
+  "diagnostic": "semantic_pair_v1",
+  "cases": 6,
+  "attempts": 12,
+  "accepted": {
+    "flat": 6,
+    "bound": 6
+  },
+  "structural": {
+    "flat": {
+      "accepted": 6,
+      "attempts": 6,
+      "median_seconds": 28.1655,
+      "cases": [
+        {
+          "case": "P01",
+          "prompt_tokens": 345,
+          "seconds": 30.288,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P02",
+          "prompt_tokens": 349,
+          "seconds": 26.343,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P03",
+          "prompt_tokens": 386,
+          "seconds": 29.988,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P04",
+          "prompt_tokens": 397,
+          "seconds": 35.39,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P05",
+          "prompt_tokens": 346,
+          "seconds": 23.729,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P06",
+          "prompt_tokens": 337,
+          "seconds": 24.439,
+          "accepted": true,
+          "errors": []
+        }
+      ]
+    },
+    "bound": {
+      "accepted": 6,
+      "attempts": 6,
+      "median_seconds": 55.0285,
+      "cases": [
+        {
+          "case": "P01",
+          "prompt_tokens": 649,
+          "seconds": 48.949,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P02",
+          "prompt_tokens": 655,
+          "seconds": 64.555,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P03",
+          "prompt_tokens": 691,
+          "seconds": 57.895,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P04",
+          "prompt_tokens": 725,
+          "seconds": 70.113,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P05",
+          "prompt_tokens": 657,
+          "seconds": 52.162,
+          "accepted": true,
+          "errors": []
+        },
+        {
+          "case": "P06",
+          "prompt_tokens": 643,
+          "seconds": 43.469,
+          "accepted": true,
+          "errors": []
+        }
+      ]
+    }
+  },
+  "semantic_review": false,
+  "review_available": false,
+  "raw_output_saved": false,
+  "published": false,
+  "training": false
+}
