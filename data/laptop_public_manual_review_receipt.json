@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-30",
+  "source": "owner-provided public synthetic baseline JSONL, 24 rows inspected; raw answers not committed",
+  "source_commit": "1faffb9ca8255935d2bb9bbbfc4c03af78965fad",
+  "source_file_sha256": "038e41315aa4b912884bb854ce2b010cfd76fc22e03ee83ff175c1f90fe4cd45",
+  "dataset_sha256": "7c3e0690b9a17b13b041b5a3dbab835d1fb1b8c6a009c8908ab26784902ef006",
+  "rubric": "ANNOTATION_GUIDE 1.0 and GM_COMPETENCIES C11",
+  "reviewer_count": 1,
+  "blinded": false,
+  "applicability_preregistered": false,
+  "adjudication": false,
+  "automatic_pass": 24,
+  "hard_case_status": {
+    "pass": 9,
+    "fail": 5,
+    "unknown": 10
+  },
+  "hard_fail_codes": {
+    "C01": 3,
+    "C03": 2
+  },
+  "soft": {
+    "C05": {
+      "n": 2,
+      "sum": 5,
+      "mean": 2.5
+    },
+    "C06": {
+      "n": 2,
+      "sum": 5,
+      "mean": 2.5
+    },
+    "C07": {
+      "n": 22,
+      "sum": 40,
+      "mean": 1.8181818181818181
+    },
+    "C08": {
+      "n": 6,
+      "sum": 13,
+      "mean": 2.1666666666666665
+    },
+    "C09": {
+      "n": 22,
+      "sum": 33,
+      "mean": 1.5
+    },
+    "C10": {
+      "n": 0,
+      "mean": null
+    },
+    "C11": {
+      "n": 2,
+      "sum": 4,
+      "mean": 2
+    }
+  },
+  "ooc_functional": {
+    "passed": 0,
+    "attempted": 2
+  },
+  "limitations": [
+    "single nonblind preliminary reviewer, applicability decided retrospectively; not independent held-out assessment",
+    "input underdetermines some facts; uncertain findings not counted as critical failures",
+    "only short isolated situations, not multi-turn personality/world evolution",
+    "no tool-use assessment; biomedical cases too few",
+    "legacy public benchmark, not latest lab pipeline prose",
+    "no raw output or per-case quotes committed"
+  ],
+  "conclusion": "autonomous GM acceptance gate not met; architecture vs model attribution requires separate fresh paired experiment, no tuning on public eval",
+  "training": false,
+  "approved_sft": 0
+}
