@@ -15,6 +15,7 @@ from .npc_planning import options as rank_options,due_intents
 from .sandbox import Sandbox,Source,Outcome,encode,ContractError
 from .context_assembly import Grants,Budget
 from .narrative_agenda import Consequence
+from .intake import route_request,require_played
 from .scene_plan import build_scene,propose_scene,fallback_scene,review_scene,present_scene
 
 LEDGER="lab-pipeline-state"
@@ -90,12 +91,20 @@ class LabPipeline:
         return Receipt(anchor,self.player_id,data["resources"],data["outcome_id"],
                        data["outcome_delivery"],data["request_hash"],tuple(data["completed_intents"]))
 
+    def intake(self,request):
+        """Classify without touching the model or persistent world.
+
+        OOC is pending host handling; no directive is silently applied.
+        """
+        return route_request(request)
+
     def resolve(self,expected,*,request,sources,outcomes,selected_outcome,
                 outcome_kind,topics,npcs=(),intents=(),decisions=(),records=()):
         """Host explicitly selects the allowed outcome and all due NPC dispositions.
         Resolve only ready unblocked options. Effects are authored/reviewed records
         attached to host decisions, not inferred from goals or model prose.
         """
+        require_played(request)
         need(isinstance(expected,Anchor) and expected==self.index.head(),"lab_stale_receipt")
         need(text(request) and len(request)<=4000 and id_tuple(topics) and bool(topics)
              and outcome_kind in ("observation","report"),"lab_invalid_request")
@@ -170,6 +179,7 @@ class LabPipeline:
         return receipt
 
     def prepare(self,receipt,*,request,scene,grants,budget,count,topics,consequences=(),already_shown=()):
+        require_played(request)
         need(type(receipt) is Receipt and receipt==self.current_receipt()
              and digest(request)==receipt.request_hash,"lab_stale_scene")
         need(isinstance(grants,Grants) and id_tuple(topics) and isinstance(consequences,tuple),"lab_invalid_scene")

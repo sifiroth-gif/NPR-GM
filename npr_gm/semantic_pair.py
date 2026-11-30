@@ -42,7 +42,7 @@ def prepare(index,c,count):
     old=Anchor(1,c["advance"],"a"*40);anchor=Anchor(2,180+c["advance"],"b"*40)
     first=[];second=[];ids=[]
     for i,r in enumerate(c["accounts"]):
-        rev,minute,batch=(1,180,first) if r["age"]=="old" else (2,anchor.minute,second)
+        rev,minute,batch=(old.revision,old.minute,first) if r["age"]=="old" else (2,anchor.minute,second)
         event_id=f"event-{i}";delivery_id=f"delivery-{i}"
         batch.extend((Event(event_id,minute,rev,"PRIVATE_EVENT_MARKER","synthetic"),
                       Delivery(delivery_id,event_id,"player",minute,rev,r["channel"],r["value"],
