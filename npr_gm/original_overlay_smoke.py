@@ -17,7 +17,8 @@ def run(code_root):
              and len(result.receipts)==2,"original_smoke_cursor")
         need(out["lag"]["at"]=="0006-01-01T10:10:00"
              and out["lag"]["dice_for"]=="s01.text.004","original_smoke_time")
-        need(out["chakra"]["value"]==33 and len(out["dice"])==12,
+        # Pinned fight.py: 6/hour, 10 minutes = +1, base cost 8 * 0.25 = 2.
+        need(out["chakra"]["value"]==39 and len(out["dice"])==12,
              "original_smoke_resources")
         need("present" not in out and "must" not in out
              and not out["lag_status"]["unresolved_must"],"original_smoke_stale_fields")
