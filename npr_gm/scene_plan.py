@@ -83,10 +83,10 @@ def validate_scene(index,context,raw,**args):
     return validate_draft(index,context.bound,raw,**_args(index,context,**args))
 
 def propose_scene(index,context,*,model,endpoint="http://127.0.0.1:8080/v1/chat/completions",
-                  timeout=180,**args):
+                  timeout=180,structured=False,**args):
     checked=_args(index,context,**args)
     transport={k:v for k,v in checked.items() if k not in ("topics","scene_contract")}
-    result=runtime_exchange(index,context.bound,model=model,endpoint=endpoint,timeout=timeout,**transport)
+    result=runtime_exchange(index,context.bound,model=model,endpoint=endpoint,timeout=timeout,structured=structured,**transport)
     # Rebuild from current host inputs after inference. Raw candidate is ephemeral
     # and still requires independent semantic review, never committed here.
     draft=validate_scene(index,context,result.draft,**args)

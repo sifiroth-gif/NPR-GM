@@ -43,8 +43,18 @@ def _post(opener,url,body,timeout):
         # Never include response body or prompt in errors.
         raise RuntimeError("runtime_transport_failed") from None
 
+def candidate_schema():
+    """Fixed structural constraint, not a semantic or authorization validator."""
+    return {"type":"object","properties":{
+        "schema":{"type":"string","const":"npr-gm-epistemic-candidate/1"},
+        "facts_used":{"type":"array","items":{"type":"string"}},
+        "episodes_used":{"type":"array","items":{"type":"string"}},
+        "scene_draft":{"type":"string"}},
+        "required":["schema","facts_used","episodes_used","scene_draft"],
+        "additionalProperties":False}
+
 def runtime_exchange(index,bound,*,current_anchor,player_id,grants,count,max_tokens,
-                     model,endpoint="http://127.0.0.1:8080/v1/chat/completions",timeout=180):
+                     model,endpoint="http://127.0.0.1:8080/v1/chat/completions",timeout=180,structured=False):
     """Use one identical serialized payload for preflight and generation.
     Never truncate, retry, fall back, or return a candidate after mismatch.
     Only a trusted local server and caller are supported.
@@ -52,15 +62,17 @@ def runtime_exchange(index,bound,*,current_anchor,player_id,grants,count,max_tok
     base=_base(endpoint)
     need(isinstance(model,str) and bool(model.strip()) and len(model)<=256
          and type(timeout) is int and 1<=timeout<=180
-         and type(max_tokens) is int and 1<=max_tokens<=1024,"runtime_invalid_config")
+         and type(max_tokens) is int and 1<=max_tokens<=1024 and type(structured) is bool,"runtime_invalid_config")
     args=dict(current_anchor=current_anchor,player_id=player_id,grants=grants,
               count=count,max_tokens=max_tokens)
     messages=checked_messages(index,bound,**args)
     expected=bound.packet.input_tokens
-    payload=json.dumps({"model":model,"messages":messages,"temperature":0.2,"seed":42,
+    body={"model":model,"messages":messages,"temperature":0.2,"seed":42,
         "max_tokens":max_tokens,"stream":False,"cache_prompt":False,
-        "chat_template_kwargs":{"enable_thinking":False}},ensure_ascii=False,
-        allow_nan=False).encode("utf-8")
+        "chat_template_kwargs":{"enable_thinking":False}}
+    if structured:
+        body["response_format"]={"type":"json_object","schema":candidate_schema()}
+    payload=json.dumps(body,ensure_ascii=False,allow_nan=False).encode("utf-8")
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     before=_post(opener,base+COUNT,payload,timeout)
     n=before.get("input_tokens")
