@@ -102,6 +102,8 @@ def public_blocklist():
     blocked.update(normalized(s) for s in scene_strings())
     from .lab_diagnostic import blocked_strings as lab_strings
     blocked.update(normalized(s) for s in lab_strings())
+    from .semantic_pair import blocked_strings as pair_strings
+    blocked.update(normalized(s) for s in pair_strings())
     return blocked
 
 def validate_candidates(candidates):
