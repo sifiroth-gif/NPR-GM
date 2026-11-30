@@ -48,7 +48,7 @@ def _plan(index,anchor,snapshot,player_id,grants,consequences,already_shown):
     need(set(required)<=set(visible),"scene_consequence_unavailable")
     # Ordering of accounts is a deterministic presentation choice, not a causal DAG.
     obligations=tuple(Obligation(d.id,"fresh_delivery" if d.revision==anchor.revision else "recall")
-                      for d in sorted((visible[i] for i in ids),key=lambda d:(d.revision,d.delivered,d.id)))
+                      for d in sorted((visible[i] for i in required),key=lambda d:(d.revision,d.delivered,d.id)))
     # Previously shown optional accounts can be recalled only through a later
     # explicit host grant in another scene; don't silently repeat them here.
     effective=replace(grants,episodes=tuple(i for i in grants.episodes if i not in already_shown),

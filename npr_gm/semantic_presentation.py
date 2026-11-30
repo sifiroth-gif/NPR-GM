@@ -75,7 +75,11 @@ def fallback(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topi
             lines.append(KINDS[r["kind"]]+": "+_quote(r["value"])+".")
     selected=set(episode_ids)|set(grants.required_episodes)
     fresh={o["delivery_id"] for o in scene_contract["obligations"] if o["timing"]=="fresh_delivery"} if scene_contract is not None else set()
-    for r in body["episodes"]:
+    rows=body["episodes"]
+    if scene_contract is not None:
+        order={o["delivery_id"]:i for i,o in enumerate(scene_contract["obligations"])}
+        rows=sorted(rows,key=lambda r:(order.get(r["id"],len(order)),r["delivered"],r["id"]))
+    for r in rows:
         if r["id"] in selected:
             label=({"observation":"Полученное наблюдение","report":"Полученное сообщение"}[r["kind"]]
                    if r["id"] in fresh else EPISODE_KINDS[r["kind"]])

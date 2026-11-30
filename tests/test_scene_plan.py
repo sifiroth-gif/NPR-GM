@@ -96,6 +96,12 @@ class ScenePlanTests(unittest.TestCase):
         self.assertIn('Воспоминание о сообщении: "Раньше обещали привезти масло"',r.text)
         self.assertNotIn("квитанция",r.text)
         self.assertFalse(r.committed);self.assertEqual(self.db.head(),self.b)
+    def test_fallback_obligation_order_and_fresh_mandatory(self):
+        g=replace(self.grants,required_episodes=("optional",))
+        c=self.build(grants=g)
+        r=fallback_scene(self.db,c,public_labels={"mill":"Мельница"},**self.args(grants=g))
+        self.assertLess(r.text.index("Раньше обещали"),r.text.index("Сообщили, что"))
+        self.assertIn('Полученное наблюдение: "На столе лежит квитанция"',r.text)
     def test_review_bound_to_scene_contract(self):
         f=tuple(Finding(d,"pass","fixture only") for d in DIMENSIONS)
         r=review_scene(self.db,self.ctx,self.raw(),reviewer="human",generator="model",findings=f,**self.args())
