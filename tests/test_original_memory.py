@@ -12,24 +12,7 @@ from npr_gm.context_assembly import Grants,Budget,npc_context
 from npr_gm.scene_plan import build_scene,fallback_scene
 from npr_gm.narrative_agenda import Consequence
 
-def create_memory_history(root):
-    base,_,previous,_=create(root)
-    t=turn(4,"0006-01-01T10:12:00",
-        gm="На стене виден медный знак. Сторож сообщил: створку закрыли вчера.",
-        d={"scene":{},"truth":{"gate":"PRIVATE_OPEN"},"cast":{"guard":{"knows+":["PRIVATE_KNOWLEDGE"]}},
-           "news_delivered":[{"id":"evt_"+"a"*20,"channel":"told_in_scene","quote":"створку закрыли вчера."}]})
-    sha=save(root,TURN,t);four=commit(root,"reviewed fictional accounts")
-    a=Annotation("truth",("d","truth","gate"),"PRIVATE_OPEN","explicit internal fact",key="gate")
-    b=Annotation("knowledge",("d","cast","guard","knows+",0),"PRIVATE_KNOWLEDGE","reviewed report",
-        key="gate",actor="guard",kind="report",channel="message")
-    c=Annotation("perception",("gm",),"На стене виден медный знак.","reviewed sensory account",
-        key="sign",actor="player",kind="observation",channel="witness",topics=("sign",))
-    d=Annotation("news",("d","news_delivered",0,"quote"),"створку закрыли вчера.","reviewed delivered report",
-        key="gate",actor="player",kind="report",channel="told_in_scene",topics=("gate",))
-    rev2=TurnReview("s01.text.002",_read_blob(root,git(root,"rev-parse",previous+"^1"),TURN)[0],"reviewer")
-    rev3=TurnReview("s01.text.003",_read_blob(root,previous,TURN)[0],"reviewer")
-    reviews=(rev2,rev3,TurnReview(t["id"],sha,"reviewer",(a,b,c,d)))
-    return base,four,reviews
+from npr_gm.original_memory_fixture import create_memory_history
 
 def fake(packet,records):
     if records:
@@ -150,3 +133,28 @@ class OriginalMemoryTests(unittest.TestCase):
             self.assertEqual(m.belief("player","gate",Snapshot(5,r.anchor.minute))["value"],"Створка открыта.")
             self.assertEqual(m.belief("guard","gate",Snapshot(5,r.anchor.minute))["value"],"PRIVATE_KNOWLEDGE")
             self.assertEqual(m.world_fact("gate",Snapshot(5,r.anchor.minute))["value"],"PRIVATE_OPEN")
+    def test_prefix_recovery(self):
+        old_head=git(self.root,"rev-parse",self.head+"^1")
+        first=self.run_import(head_commit=old_head,reviews=self.reviews[:-1])
+        self.assertEqual((first.appended,first.replayed),(3,0))
+        second=self.run_import()
+        self.assertEqual((second.appended,second.replayed),(1,3))
+    def test_unreviewed_news_receipt_not_reimported_as_new(self):
+        old=self.reviews[-1].annotations[-1]
+        t=turn(5,"0006-01-01T10:14:00",gm="Сторож сообщил: створку закрыли вчера.",
+            d={"scene":{},"news_delivered":[{"id":"evt_"+"a"*20,"channel":"told_in_scene","quote":old.quote}]})
+        sha=save(self.root,TURN,t);head=commit(self.root,"repeated news")
+        empty=replace(self.reviews[-1],annotations=())
+        with self.assertRaisesRegex(ProjectionError,"original_news_receipt"):
+            self.run_import(head_commit=head,reviews=self.reviews[:-1]+(empty,TurnReview(t["id"],sha,"reviewer",(old,))))
+        self.assertFalse(self.path.exists())
+    def test_same_topic_distinct_perceptions_preserve_conflict(self):
+        a=Annotation("perception",("gm",),"Стрелка указывает на север.","reviewed perception",
+            key="direction",actor="player",kind="observation",channel="witness")
+        b=replace(a,quote="Стрелка указывает на юг.")
+        t=turn(5,"0006-01-01T10:14:00",gm=a.quote+" "+b.quote)
+        sha=save(self.root,TURN,t);head=commit(self.root,"conflicting observations")
+        r=self.run_import(head_commit=head,reviews=self.reviews+(TurnReview(t["id"],sha,"reviewer",(a,b)),))
+        with self.index() as db:
+            m,_=db.projection(r.anchor,Snapshot(5,r.anchor.minute))
+            self.assertEqual(m.belief("player","direction",Snapshot(5,r.anchor.minute))["status"],"conflict")

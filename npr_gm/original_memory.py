@@ -9,6 +9,7 @@ exact prefix, safely replayable with identical reviews. Divergence needs rebuild
 """
 from dataclasses import dataclass,asdict
 from datetime import datetime
+import hashlib
 import json
 import re
 from .original_bridge import read_local,_read_blob,_turn,_json,VerifiedTurn,TURN,NEXT,ENGINE_REVISION
@@ -79,11 +80,11 @@ def _source(t,path):
 
 def record_id(blob,annotation,role):
     """Opaque deterministic IDs; no source path, actor or internal event ID in prompt."""
-    return PREFIX+digest([blob,annotation.mode,annotation.path,annotation.actor,annotation.key,role])[:40]
+    return PREFIX+digest([blob,annotation.mode,annotation.path,annotation.actor,annotation.key,annotation.quote,role])[:40]
 
 def _provenance(rec,t,review,a):
     return json.dumps({"engine":ENGINE_REVISION,"commit":rec.commit,"blob":rec.sha,
-        "turn":t["id"],"path":a.path,"quote_sha256":digest(a.quote),
+        "turn":t["id"],"path":a.path,"quote_sha256":hashlib.sha256(a.quote.encode("utf-8")).hexdigest(),
         "reviewer":review.reviewer,"reason":a.reason},ensure_ascii=False,sort_keys=True)
 
 def _annotation(rec,t,review,a,anchor,player_id,news_seen):
@@ -145,6 +146,12 @@ def _marker(anchor,record,turn,player_id,base_commit,next_sha,review):
             "checkpoint_only":review is None},ensure_ascii=False,sort_keys=True),
         anchor.minute,anchor.revision,"Reviewed original import provenance")
 
+def _news_ids(turn):
+    rows=(turn.get("d") or {}).get("news_delivered",[])
+    need(isinstance(rows,list) and all(isinstance(r,dict) and isinstance(r.get("id"),str)
+         and NEWS.fullmatch(r["id"]) is not None for r in rows),"original_news_receipt")
+    return {r["id"] for r in rows}
+
 def _batches(root,projection,reviews,player_id):
     need(ident(player_id) and isinstance(reviews,tuple)
          and len(reviews)==len(projection.receipts),"original_reviews_required")
@@ -156,7 +163,10 @@ def _batches(root,projection,reviews,player_id):
     minute=_minute(packet["lag"]["at"])
     anchor=Anchor(1,minute,sha)
     batches=[(anchor,GENESIS,(_marker(anchor,rec,t,player_id,projection.base_commit,next_sha,None),))]
-    news_seen=set()
+    # A duplicate in the known suffix (including unreviewed deliveries and
+    # the base receipt) must not be reinterpreted as a new account. No claim
+    # about event IDs from the unknown history before the base.
+    news_seen=_news_ids(t)
     for rec,review in zip(projection.receipts,reviews):
         t=_turn(rec)
         need(type(review) is TurnReview and (review.turn_id,review.blob)==(t["id"],rec.sha)
@@ -174,6 +184,7 @@ def _batches(root,projection,reviews,player_id):
         records=[]
         for a in review.annotations:
             records.extend(_annotation(rec,t,review,a,anchor,player_id,news_seen))
+        news_seen.update(_news_ids(t))
         records.append(_marker(anchor,rec,t,player_id,projection.base_commit,next_sha,review))
         batches.append((anchor,previous.blob,tuple(records)))
     need(anchor.blob==projection.turn_sha and _minute(projection.packet["lag"]["at"])==anchor.minute,

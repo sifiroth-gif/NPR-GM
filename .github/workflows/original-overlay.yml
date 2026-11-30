@@ -35,3 +35,5 @@ jobs:
           test ! -e "$root/recovery" && test ! -e "$root/archive" && test ! -e "$root/memory" && test ! -e "$root/campaigns"
       - name: Run isolated original overlay smoke with pinned resource scale
         run: python -m npr_gm.original_overlay_smoke --code-root "$RUNNER_TEMP/npr-original-code"
+      - name: Run original memory integration smoke
+        run: python -m npr_gm.original_memory_smoke --code-root "$RUNNER_TEMP/npr-original-code"
