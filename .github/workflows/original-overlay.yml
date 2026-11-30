@@ -1,0 +1,37 @@
+name: R6 pinned original overlay smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/original-overlay.yml']
+permissions:
+  contents: read
+jobs:
+  original-code-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch pinned public main code only
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=3cb0fb1fdbadad44d632dc9adf16699fd239b2dd
+          root="$RUNNER_TEMP/npr-original-code"
+          git init -q "$root"
+          git -C "$root" remote add origin https://github.com/sifiroth-gif/NPR.git
+          git -C "$root" config remote.origin.promisor true
+          git -C "$root" config remote.origin.partialclonefilter blob:none
+          git -C "$root" -c protocol.version=2 fetch --depth=1 --filter=blob:none --no-tags origin "$rev"
+          test "$(git -C "$root" rev-parse FETCH_HEAD)" = "$rev"
+          git -C "$root" sparse-checkout init --no-cone
+          git -C "$root" sparse-checkout set --no-cone '/rpg_engine/*.py'
+          git -C "$root" checkout --detach "$rev"
+          test ! -e "$root/recovery" && test ! -e "$root/archive" && test ! -e "$root/memory" && test ! -e "$root/campaigns"
+      - name: Run isolated original overlay smoke
+        run: python -m npr_gm.original_overlay_smoke --code-root "$RUNNER_TEMP/npr-original-code"
