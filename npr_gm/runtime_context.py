@@ -1,0 +1,87 @@
+"""R6-C4: snapshot-bound loopback chat transport with runtime token-count gates.
+
+Pinned llama.cpp b12678 supports POST /v1/chat/completions/input_tokens.
+Count parity is not token-ID equality, runtime attestation or semantic validation.
+No raw response is published or committed; caller must independently verify model
+and original authoritative state, then validate the candidate before publication.
+"""
+import json
+import urllib.request
+from urllib.parse import urlsplit
+from dataclasses import dataclass
+from .bound_context import checked_messages
+from .memory_projection import need
+from .evaluate import NoRedirect
+from .sandbox import parse_request
+
+CHAT="/v1/chat/completions"
+COUNT=CHAT+"/input_tokens"
+MAX_RESPONSE=2_000_000
+
+@dataclass(frozen=True)
+class RuntimeCandidate:
+    draft:str
+    prompt_tokens:int
+    completion_tokens:int
+    finish_reason:str
+
+def _base(endpoint):
+    u=urlsplit(endpoint)
+    need(u.scheme=="http" and u.hostname in ("127.0.0.1","::1")
+         and not u.username and not u.password and not u.query and not u.fragment
+         and u.path==CHAT and u.port is not None,"runtime_loopback_required")
+    return "http://"+u.netloc
+
+def _post(opener,url,body,timeout):
+    req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"},method="POST")
+    try:
+        with opener.open(req,timeout=timeout) as response:
+            raw=response.read(MAX_RESPONSE+1)
+        need(len(raw)<=MAX_RESPONSE,"runtime_response_too_large")
+        return parse_request(raw.decode("utf-8"))
+    except (OSError,UnicodeError,ValueError) as exc:
+        # Never include response body or prompt in errors.
+        raise RuntimeError("runtime_transport_failed") from None
+
+def runtime_exchange(index,bound,*,current_anchor,player_id,grants,count,max_tokens,
+                     model,endpoint="http://127.0.0.1:8080/v1/chat/completions",timeout=180):
+    """Use one identical serialized payload for preflight and generation.
+    Never truncate, retry, fall back, or return a candidate after mismatch.
+    Only a trusted local server and caller are supported.
+    """
+    base=_base(endpoint)
+    need(isinstance(model,str) and bool(model.strip()) and len(model)<=256
+         and type(timeout) is int and 1<=timeout<=180
+         and type(max_tokens) is int and 1<=max_tokens<=1024,"runtime_invalid_config")
+    args=dict(current_anchor=current_anchor,player_id=player_id,grants=grants,
+              count=count,max_tokens=max_tokens)
+    messages=checked_messages(index,bound,**args)
+    expected=bound.packet.input_tokens
+    payload=json.dumps({"model":model,"messages":messages,"temperature":0.2,"seed":42,
+        "max_tokens":max_tokens,"stream":False,"cache_prompt":False,
+        "chat_template_kwargs":{"enable_thinking":False}},ensure_ascii=False,
+        allow_nan=False).encode("utf-8")
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    before=_post(opener,base+COUNT,payload,timeout)
+    n=before.get("input_tokens")
+    need(type(n) is int and n==expected,"runtime_preflight_count_mismatch")
+    # The index may have advanced while the server counted the prompt.
+    checked_messages(index,bound,**args)
+    response=_post(opener,base+CHAT,payload,timeout)
+    checked_messages(index,bound,**args)
+    usage=response.get("usage")
+    need(isinstance(usage,dict),"runtime_usage_missing")
+    p,c=usage.get("prompt_tokens"),usage.get("completion_tokens")
+    need(type(p) is int and p==expected,"runtime_actual_count_mismatch")
+    need(type(c) is int and 1<=c<=max_tokens and p+c<=bound.window,
+         "runtime_completion_budget")
+    choices=response.get("choices")
+    need(isinstance(choices,list) and len(choices)==1 and isinstance(choices[0],dict),
+         "runtime_invalid_candidate")
+    choice=choices[0];message=choice.get("message")
+    need(choice.get("finish_reason")=="stop","runtime_incomplete_candidate")
+    need(isinstance(message,dict) and message.get("role")=="assistant"
+         and isinstance(message.get("content"),str) and bool(message["content"].strip())
+         and not message.get("tool_calls") and not message.get("function_call"),
+         "runtime_invalid_candidate")
+    return RuntimeCandidate(message["content"],p,c,choice["finish_reason"])
