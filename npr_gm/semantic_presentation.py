@@ -49,7 +49,7 @@ def _binding(bound,draft):
         "prompt_digest":bound.prompt_digest,"draft":asdict(draft)})
 
 def fallback(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topics,
-             public_labels,episode_ids=()):
+             public_labels,episode_ids=(),scene_contract=None):
     """Render only host-approved evidence. No model output, invented event or dialogue.
 
     public_labels are explicitly supplied player-safe topic labels, not raw keys
@@ -57,7 +57,7 @@ def fallback(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topi
     mandatory grant. Report/inference/observation retain their source type.
     """
     claims,_,allowed=_verified_contract(index,bound,current_anchor=current_anchor,
-        player_id=player_id,grants=grants,count=count,max_tokens=max_tokens,topics=topics)
+        player_id=player_id,grants=grants,count=count,max_tokens=max_tokens,topics=topics,scene_contract=scene_contract)
     need(isinstance(public_labels,dict) and set(public_labels)=={c.topic for c in claims}
          and all(text(v) and len(v)<=120 and "\n" not in v and "\r" not in v
                  for v in public_labels.values()),"invalid_public_labels")
@@ -74,9 +74,12 @@ def fallback(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topi
         for r in evidence[c.topic]:
             lines.append(KINDS[r["kind"]]+": "+_quote(r["value"])+".")
     selected=set(episode_ids)|set(grants.required_episodes)
+    fresh={o["delivery_id"] for o in scene_contract["obligations"] if o["timing"]=="fresh_delivery"} if scene_contract is not None else set()
     for r in body["episodes"]:
         if r["id"] in selected:
-            lines.append(EPISODE_KINDS[r["kind"]]+": "+_quote(r["account"])+".")
+            label=({"observation":"Полученное наблюдение","report":"Полученное сообщение"}[r["kind"]]
+                   if r["id"] in fresh else EPISODE_KINDS[r["kind"]])
+            lines.append(label+": "+_quote(r["account"])+".")
     need(index.head()==current_anchor,"stale_bound_context")
     return Presentation("evidence_fallback","\n".join(lines),bound.prompt_digest)
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass,asdict,replace
 from .memory_projection import Snapshot,need,ident,text,ProjectionError
 from .episode_memory import id_tuple
 from .memory_index import MemoryIndex,Anchor,digest
-from .context_assembly import Grants,Budget,player_context,EPISTEMIC_SYSTEM
+from .context_assembly import Grants,Budget,player_context,EPISTEMIC_SYSTEM,SCENE_SYSTEM
 from .bound_context import BoundContext,checked_messages
 from .runtime_context import runtime_exchange
 from .sandbox import parse_request
@@ -62,7 +62,7 @@ def _contract(claims):
             "required_facts":sorted({i for c in claims for i in c.evidence_ids}),
             "unknown_means":"no admissible active structured evidence; not proof of absence"}
 
-def build_epistemic(index,anchor,snapshot,*,player_id,grants,budget,count,scene,request,topics):
+def build_epistemic(index,anchor,snapshot,*,player_id,grants,budget,count,scene,request,topics,scene_contract=None):
     need(isinstance(index,MemoryIndex) and isinstance(anchor,Anchor) and isinstance(snapshot,Snapshot)
          and isinstance(grants,Grants) and isinstance(budget,Budget) and ident(player_id)
          and not grants.relation_targets,"invalid_epistemic_context")
@@ -78,17 +78,21 @@ def build_epistemic(index,anchor,snapshot,*,player_id,grants,budget,count,scene,
     effective=replace(grants,evidence=required,required_evidence=required,topics=tuple(sorted(topics)))
     packet=player_context(memory,episodes,snapshot,player_id=player_id,grants=effective,
                           budget=budget,count=count,scene=scene,request=request,
-                          epistemic_contract=contract)
+                          epistemic_contract=contract,scene_contract=scene_contract)
     need(index.head()==anchor,"index_anchor_mismatch")
     # Bind the original authorization, not the derived subset.
     return BoundContext(anchor,snapshot,player_id,packet,digest(asdict(grants)),digest(packet.messages()),budget.window)
 
-def _verified_contract(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topics):
+def _verified_contract(index,bound,*,current_anchor,player_id,grants,count,max_tokens,topics,scene_contract=None):
     messages=checked_messages(index,bound,current_anchor=current_anchor,player_id=player_id,
                               grants=grants,count=count,max_tokens=max_tokens)
-    need(messages[0]["content"]==EPISTEMIC_SYSTEM,"epistemic_contract_required")
+    need(messages[0]["content"]==(SCENE_SYSTEM if scene_contract is not None else EPISTEMIC_SYSTEM),"epistemic_contract_required")
     body=json.loads(messages[1]["content"])
-    need(set(body)=={"schema","audience","minute","scene","request","evidence","episodes","epistemic_contract"}
+    keys={"schema","audience","minute","scene","request","evidence","episodes","epistemic_contract"}
+    if scene_contract is not None:
+        keys.add("scene_contract")
+        need(body.get("scene_contract")==scene_contract,"scene_contract_changed")
+    need(set(body)==keys
          and body["schema"]=="npr-gm-context/1" and body["minute"]==bound.snapshot.minute
          and text(body["scene"]) and text(body["request"]),"epistemic_context_changed")
     memory,episodes=index.projection(current_anchor,bound.snapshot)
@@ -121,9 +125,9 @@ def _verified_contract(index,bound,*,current_anchor,player_id,grants,count,max_t
     need(index.head()==current_anchor,"stale_bound_context")
     return claims,tuple(expected["required_facts"]),ids
 
-def validate_draft(index,bound,raw,*,current_anchor,player_id,grants,count,max_tokens,topics):
+def validate_draft(index,bound,raw,*,current_anchor,player_id,grants,count,max_tokens,topics,scene_contract=None):
     claims,required,allowed_episodes=_verified_contract(index,bound,current_anchor=current_anchor,
-        player_id=player_id,grants=grants,count=count,max_tokens=max_tokens,topics=topics)
+        player_id=player_id,grants=grants,count=count,max_tokens=max_tokens,topics=topics,scene_contract=scene_contract)
     try:
         candidate=parse_request(raw)
     except ValueError:
@@ -136,6 +140,8 @@ def validate_draft(index,bound,raw,*,current_anchor,player_id,grants,count,max_t
          "epistemic_candidate_facts")
     need(isinstance(eps,list) and id_tuple(tuple(eps)) and set(eps)<=set(allowed_episodes),
          "epistemic_candidate_episodes")
+    if scene_contract is not None:
+        need(set(grants.required_episodes)<=set(eps),"scene_required_episode_missing")
     need(index.head()==current_anchor,"stale_bound_context")
     return EpistemicDraft(claims,required,tuple(sorted(eps)),candidate["scene_draft"],bound.prompt_digest)
 
