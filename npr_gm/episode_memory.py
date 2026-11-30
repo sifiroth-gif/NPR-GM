@@ -73,6 +73,10 @@ class EpisodeMemory:
         return [d for d in self._deliveries.values() if d.recipient==actor
                 and d.delivered<=snapshot.minute and d.revision<=snapshot.revision]
 
+    def visible_deliveries(self,actor,snapshot):
+        """Host-only recipient projection for context assembly; still requires grants."""
+        return tuple(self._visible(actor,snapshot))
+
     def recall(self,actor,snapshot,*,allowed,required=(),subjects=(),topics=(),max_records=8,max_bytes=6000):
         """Return only explicit grant IDs for recipient-safe accounts, not internal event IDs.
 
