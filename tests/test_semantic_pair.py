@@ -25,6 +25,10 @@ class SemanticPairTests(unittest.TestCase):
                     self.assertNotIn("PRIVATE_",context.bound.packet.messages()[1]["content"])
                     self.assertNotIn(c["criteria"],legacy["context"])
                     self.assertNotIn(c["criteria"],context.bound.packet.messages()[1]["content"])
+                    for obligation in body["scene_contract"]["obligations"]:
+                        if obligation["timing"]=="recall":
+                            delivery=next(d for d in body["episodes"] if d["id"]==obligation["delivery_id"])
+                            self.assertEqual(anchor.minute-delivery["delivered"],180)
                     self.assertEqual(index.head(),anchor)
                     raw=json.dumps({"schema":"npr-gm-epistemic-candidate/1",
                          "facts_used":body["epistemic_contract"]["required_facts"],

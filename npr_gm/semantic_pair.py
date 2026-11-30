@@ -38,7 +38,8 @@ def blocked_strings():
           *(r["value"] for r in c["evidence"]),*(r["value"] for r in c["accounts"]))]
 
 def prepare(index,c,count):
-    old=Anchor(1,180,"a"*40);anchor=Anchor(2,180+c["advance"],"b"*40)
+    # Historical receipt is exactly three hours before the current snapshot.
+    old=Anchor(1,c["advance"],"a"*40);anchor=Anchor(2,180+c["advance"],"b"*40)
     first=[];second=[];ids=[]
     for i,r in enumerate(c["accounts"]):
         rev,minute,batch=(1,180,first) if r["age"]=="old" else (2,anchor.minute,second)
