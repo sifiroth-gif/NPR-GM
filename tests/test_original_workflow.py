@@ -22,21 +22,21 @@ class OriginalWorkflowTests(unittest.TestCase):
         return create_manifest(**(self.common|dict(base=self.base,head=self.head,campaign="fixture",player="player")|kw))
     def approve(self):
         self.plan()
-        m=json.loads(self.manifest.read_text())
+        m=json.loads(self.manifest.read_text(encoding="utf-8"))
         for row,review in zip(m["turns"],self.reviews):
             row.update(reviewer=review.reviewer,reviewed=True,annotations=[asdict(x) for x in review.annotations])
-        self.manifest.write_text(json.dumps(m,ensure_ascii=False))
+        self.manifest.write_text(json.dumps(m,ensure_ascii=False),encoding="utf-8")
     def dry(self):
         return dry_run(**self.common,index=self.index)
     def apply(self,token):
         return apply(**self.common,index=self.index,approval=token)
     def test_plan_no_private_content_no_overwrite(self):
         r=self.plan();self.assertEqual(r["turns"],3)
-        raw=self.manifest.read_text()
+        raw=self.manifest.read_text(encoding="utf-8")
         self.assertNotIn("PRIVATE",raw);self.assertNotIn("створку",raw)
         self.assertFalse(self.index.exists())
         with self.assertRaises(FileExistsError):self.plan()
-        self.assertEqual(self.manifest.read_text(),raw)
+        self.assertEqual(self.manifest.read_text(encoding="utf-8"),raw)
     def test_blank_review_fails(self):
         self.plan()
         with self.assertRaisesRegex(ProjectionError,"original_workflow_review_required"):self.dry()
@@ -52,7 +52,7 @@ class OriginalWorkflowTests(unittest.TestCase):
         self.assertFalse(git(self.root,"status","--porcelain"))
     def test_manifest_edit_invalidates_approval(self):
         self.approve();d=self.dry()
-        self.manifest.write_text(self.manifest.read_text()+" ")
+        self.manifest.write_text(self.manifest.read_text(encoding="utf-8")+" ",encoding="utf-8")
         with self.assertRaisesRegex(ProjectionError,"original_workflow_approval_mismatch"):
             self.apply(d["approval"])
         self.assertFalse(self.index.exists())
@@ -61,8 +61,8 @@ class OriginalWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ProjectionError,"original_workflow_approval_mismatch"):
             self.apply(d["approval"])
     def test_reordered_rows_rejected(self):
-        self.approve();m=json.loads(self.manifest.read_text());m["turns"].reverse()
-        self.manifest.write_text(json.dumps(m))
+        self.approve();m=json.loads(self.manifest.read_text(encoding="utf-8"));m["turns"].reverse()
+        self.manifest.write_text(json.dumps(m),encoding="utf-8")
         with self.assertRaisesRegex(ProjectionError,"original_workflow_manifest_binding"):self.dry()
     def test_source_repo_private_path_rejected(self):
         with self.assertRaisesRegex(ProjectionError,"original_workflow_private_path"):
@@ -71,9 +71,9 @@ class OriginalWorkflowTests(unittest.TestCase):
         self.approve();Path(str(self.index)+"-wal").touch()
         with self.assertRaisesRegex(ProjectionError,"original_workflow_index_busy"):self.dry()
     def test_bad_annotation_no_target_mutation(self):
-        self.approve();m=json.loads(self.manifest.read_text())
+        self.approve();m=json.loads(self.manifest.read_text(encoding="utf-8"))
         m["turns"][-1]["annotations"][0]["quote"]="invented"
-        self.manifest.write_text(json.dumps(m))
+        self.manifest.write_text(json.dumps(m),encoding="utf-8")
         with self.assertRaisesRegex(ProjectionError,"original_quote_mismatch"):self.dry()
         self.assertFalse(self.index.exists())
     def test_approval_bound_to_destination(self):

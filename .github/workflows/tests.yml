@@ -19,3 +19,17 @@ jobs:
       - run: python -m npr_gm.prefetch_corpus --check-drafts
       - run: python -m npr_gm.optional_corpus --check-drafts
       - run: python -m npr_gm.index_benchmark
+  windows-checks:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v
+      - run: python -m npr_gm.evaluate --check-data

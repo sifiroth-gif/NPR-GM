@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,11 +79,14 @@ class IndexTests(unittest.TestCase):
             self.assertIn("Old promise",str(p.messages()));self.assertNotIn("SECRET",str(p.messages()))
     def test_tampered_payload_reopen(self):
         with MemoryIndex(self.path,"demo") as db:self.populate(db)
-        with sqlite3.connect(self.path) as db:db.execute("UPDATE records SET raw=replace(raw,'Old promise','changed') WHERE id='d'")
+        # sqlite3's transaction context does not close its connection.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE records SET raw=replace(raw,'Old promise','changed') WHERE id='d'")
         with self.assertRaisesRegex(ProjectionError,"index_payload_mismatch"):MemoryIndex(self.path,"demo")
     def test_tampered_tags_reopen(self):
         with MemoryIndex(self.path,"demo") as db:self.populate(db)
-        with sqlite3.connect(self.path) as db:db.execute("DELETE FROM tags WHERE record_id='d'")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM tags WHERE record_id='d'")
         with self.assertRaisesRegex(ProjectionError,"index_tags_mismatch"):MemoryIndex(self.path,"demo")
     def test_cross_campaign_rejected(self):
         with MemoryIndex(self.path,"demo") as db:self.populate(db)
