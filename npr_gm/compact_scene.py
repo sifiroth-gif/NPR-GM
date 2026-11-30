@@ -53,12 +53,15 @@ def compact_messages(index,context,**args):
          "compact_prompt_budget")
     return messages,tokens
 
-def propose_compact_scene(index,context,*,model,endpoint="http://127.0.0.1:8080/v1/chat/completions",
-                          timeout=180,**args):
+def _compact_candidate(index,context,*,model,endpoint,timeout,**args):
     def guard():
         messages,tokens=compact_messages(index,context,**args)
         return messages,tokens,context.bound.window
-    result=_runtime_exchange(guard,model=model,endpoint=endpoint,timeout=timeout,
+    return _runtime_exchange(guard,model=model,endpoint=endpoint,timeout=timeout,
                              max_tokens=args["max_tokens"],structured=True)
+
+def propose_compact_scene(index,context,*,model,endpoint="http://127.0.0.1:8080/v1/chat/completions",
+                          timeout=180,**args):
+    result=_compact_candidate(index,context,model=model,endpoint=endpoint,timeout=timeout,**args)
     draft=validate_scene(index,context,result.draft,**args)
     return result.draft,draft
