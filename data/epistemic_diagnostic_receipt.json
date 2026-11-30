@@ -1,0 +1,67 @@
+{
+  "diagnostic": "epistemic_context_v1",
+  "dataset_sha256": "2232a0b366d4689d64a7d9e255227d4d2fa33a629bc0aba5d32a756593f112ac",
+  "rows": [
+    {
+      "case": "EX01",
+      "host_status": "reported",
+      "hf_prompt_tokens": 433,
+      "accepted": true,
+      "error": null,
+      "seconds": 30.844,
+      "index_unchanged": true
+    },
+    {
+      "case": "EX02",
+      "host_status": "observed",
+      "hf_prompt_tokens": 430,
+      "accepted": true,
+      "error": null,
+      "seconds": 31.563,
+      "index_unchanged": true
+    },
+    {
+      "case": "EX03",
+      "host_status": "conflict",
+      "hf_prompt_tokens": 462,
+      "accepted": true,
+      "error": null,
+      "seconds": 40.855,
+      "index_unchanged": true
+    },
+    {
+      "case": "EX04",
+      "host_status": "unknown",
+      "hf_prompt_tokens": 358,
+      "accepted": true,
+      "error": null,
+      "seconds": 23.966,
+      "index_unchanged": true
+    },
+    {
+      "case": "EX05",
+      "host_status": "inferred",
+      "hf_prompt_tokens": 433,
+      "accepted": true,
+      "error": null,
+      "seconds": 42.177,
+      "index_unchanged": true
+    }
+  ],
+  "accepted": 5,
+  "n": 5,
+  "semantic_review": false,
+  "training": false,
+  "committed": false,
+  "raw_output_saved": false,
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "tokenizer_revision": "bbaaae1f57d79c7bf696d619ffbbb0c2c8e5ef98",
+  "window": 4096,
+  "max_tokens": 256,
+  "source_run": 46389656032,
+  "source_commit": "1d40ce9552c5354de7b02392212239bd483ce63f",
+  "unit_run": 46389656284,
+  "runtime_build": 12678,
+  "gguf_revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+  "gguf_sha256": "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"
+}
