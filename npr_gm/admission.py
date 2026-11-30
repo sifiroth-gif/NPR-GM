@@ -94,6 +94,8 @@ def public_blocklist():
     for _,player,texts,_ in CASES:
         blocked.add(normalized(player))
         blocked.update(normalized(x) for x in texts)
+    from .cognitive_experiment import blocked_strings
+    blocked.update(normalized(s) for s in blocked_strings())
     return blocked
 
 def validate_candidates(candidates):
