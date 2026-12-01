@@ -26,19 +26,27 @@ public final class MainActivity extends Activity {
  final List<View> controls=new ArrayList<>();
  final List<ModelCatalog.Entry> entries=new ArrayList<>();
  File root,modelRoot; Campaign campaigns;
+ private SharedPreferences preferences;
  LinearLayout content; TextView status; ProgressBar progress; Button pauseButton;
  EditText action; Spinner models; int page=0;
  volatile boolean gone=false,pause=false; boolean downloading=false;
  String activeId="",draftId="",draftPlayer="",draftGm="",pendingAction="",exportId="";
  int draftSeq=-1;
 
+ static SharedPreferences campaignPreferences(Context context){
+  // Match Activity.getPreferences even when the application ID differs from the Java namespace.
+  String name=new ComponentName(context,MainActivity.class).getShortClassName();
+  return context.getSharedPreferences(name.startsWith(".")?name.substring(1):name,MODE_PRIVATE);
+ }
+
  @Override public void onCreate(Bundle b){
   super.onCreate(b);
+  preferences=campaignPreferences(this);
   getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   root=new File(getNoBackupFilesDir(),"snapshots");root.mkdirs();
   modelRoot=new File(getNoBackupFilesDir(),"models");modelRoot.mkdirs();
   campaigns=new Campaign(new File(getNoBackupFilesDir(),"campaigns"),root);
-  activeId=getPreferences(0).getString("campaign","");
+  activeId=preferences.getString("campaign","");
   page=isModelPicker()?1:0;
   loadModels();
   show(page);
@@ -53,7 +61,7 @@ public final class MainActivity extends Activity {
  void loadModels(){
   entries.clear();entries.addAll(Arrays.asList(ModelCatalog.ENTRIES));
   try{
-   JSONArray rows=new JSONArray(getPreferences(0).getString("discovered_models","[]"));
+   JSONArray rows=new JSONArray(preferences.getString("discovered_models","[]"));
    for(int i=0;i<rows.length();i++){
     JSONObject x=rows.getJSONObject(i);String sha=x.getString("sha"),id=x.getString("id"),url=x.getString("url");
     long size=x.getLong("size");
@@ -64,10 +72,10 @@ public final class MainActivity extends Activity {
  }
  void remember(ModelCatalog.Entry e)throws Exception{
   for(ModelCatalog.Entry old:entries)if(old.id.equals(e.id))return;
-  JSONArray arr=new JSONArray(getPreferences(0).getString("discovered_models","[]"));
+  JSONArray arr=new JSONArray(preferences.getString("discovered_models","[]"));
   if(arr.length()>=150)throw new IOException("catalog_limit");
   arr.put(new JSONObject().put("id",e.id).put("label",e.label).put("url",e.url).put("sha",e.sha).put("size",e.size));
-  if(!getPreferences(0).edit().putString("discovered_models",arr.toString()).commit())throw new IOException("preferences");
+  if(!preferences.edit().putString("discovered_models",arr.toString()).commit())throw new IOException("preferences");
   entries.add(e);
  }
  TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextSize(16);t.setTextColor(INK);t.setPadding(0,dp(6),0,dp(8));content.addView(t);return t;}
@@ -86,7 +94,7 @@ public final class MainActivity extends Activity {
  void fail(Throwable e){String msg=safeError(e);done(()->{if(status!=null)status.setText("Операция не завершена: "+msg);toast("Операция не завершена: "+msg);});}
  void show(int target){
   if(action!=null&&page==3)pendingAction=action.getText().toString();
-  page=Math.max(0,Math.min(3,target));getPreferences(0).edit().putInt("page",page).apply();
+  page=Math.max(0,Math.min(3,target));preferences.edit().putInt("page",page).apply();
   action=null;status=null;progress=null;pauseButton=null;controls.clear();
   LinearLayout shell=new LinearLayout(this);shell.setOrientation(1);shell.setBackgroundColor(BG);int pad=dp(12);shell.setPadding(pad,pad,pad,pad);
   if(Build.VERSION.SDK_INT>=35)shell.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(pad+in.left,pad+in.top,pad+in.right,pad+in.bottom);return i;});
@@ -232,7 +240,7 @@ public final class MainActivity extends Activity {
   try{
    JSONObject c=campaigns.load(activeId);JSONArray rows=c.getJSONArray("turns");String kind=c.getString("kind");
    title(c.getString("title"));if(kind.equals("shiki"))caption("Локальная ветвь от "+c.getString("cursor")+" • не каноническая запись NPR");
-   caption("Сохранено ходов: "+rows.length()+" · Модель: "+getPreferences(0).getString("name","не выбрана"));
+   caption("Сохранено ходов: "+rows.length()+" · Модель: "+preferences.getString("name","не выбрана"));
    if(rows.length()==0)text(c.getString("initial").isEmpty()?c.getString("seed"):c.getString("initial"));
    else{JSONObject last=rows.getJSONObject(rows.length()-1);caption("Последняя заявка: "+last.getString("player"));text(last.getString("gm"));}
    button("Хроника",()->history(activeId));button("Память / поправки игрока",()->editNotes(activeId));
@@ -248,7 +256,7 @@ public final class MainActivity extends Activity {
    }
   }catch(Exception e){caption("Кампания недоступна: "+safeError(e));}
  }
- void activate(String key){activeId=key;getPreferences(0).edit().putString("campaign",key).apply();}
+ void activate(String key){activeId=key;preferences.edit().putString("campaign",key).apply();}
  void createDialog(boolean shiki){
   if(!draftGm.isEmpty()){toast("Сначала прими или отклони черновик");return;}
   if(shiki)try{Snapshot.current(root);}catch(Exception e){toast("Сначала подключи GitHub и импортируй NPR");return;}
@@ -292,11 +300,11 @@ public final class MainActivity extends Activity {
   if(out.isEmpty()||out.contains("<think>")||out.contains("<|")||out.indexOf('\ufffd')>=0)throw new IOException("incomplete_output");
   return out;
  }
- int window(){return getPreferences(0).getInt("window",8192);}
- int threads(){return getPreferences(0).getInt("threads",4);}
- int limit(){return getPreferences(0).getInt("limit",512);}
- float temp(){return getPreferences(0).getFloat("temperature",0.7f);}
- String selectedModel(){return getPreferences(0).getString("uri","");}
+ int window(){return preferences.getInt("window",8192);}
+ int threads(){return preferences.getInt("threads",4);}
+ int limit(){return preferences.getInt("limit",512);}
+ float temp(){return preferences.getFloat("temperature",0.7f);}
+ String selectedModel(){return preferences.getString("uri","");}
  String generate(String uri,String system,String user)throws Exception{
   try(ParcelFileDescriptor fd=openModel(uri)){
    if(fd==null)throw new IOException("model_open_failed");
@@ -320,7 +328,7 @@ public final class MainActivity extends Activity {
  }
  void modelPage(){
   title("Ведущие");caption("Выбранный ведущий работает на телефоне. Модель памяти устанавливается отдельно в кампании.");
-  text("Выбран · "+getPreferences(0).getString("name","не выбран"));
+  text("Выбран · "+preferences.getString("name","не выбран"));
   button("Найти на Hugging Face",()->searchDialog(false));button("Найти на GitHub",()->searchDialog(true));button("Импортировать GGUF с устройства",this::pick);
   String[] names=new String[entries.size()];for(int i=0;i<entries.size();i++){ModelCatalog.Entry e=entries.get(i);names[i]=e.label+(ModelCatalog.installed(modelRoot,e).exists()?" · на диске":ModelCatalog.partial(modelRoot,e).exists()?" · частично":"");}
   models=spinner(names);
@@ -372,7 +380,7 @@ public final class MainActivity extends Activity {
    .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
     if(BUSY.get())return;File f=ModelCatalog.installed(modelRoot,e),p=ModelCatalog.partial(modelRoot,e);
     boolean ok=(!f.exists()||f.delete())&(!p.exists()||p.delete());
-    if(!f.exists()&&Uri.fromFile(f).toString().equals(selectedModel()))getPreferences(0).edit().remove("uri").remove("name").apply();
+    if(!f.exists()&&Uri.fromFile(f).toString().equals(selectedModel()))preferences.edit().remove("uri").remove("name").apply();
     show(1);toast(ok?"Файлы удалены":"Удалены не все файлы");
    }).show();
  }
@@ -381,7 +389,7 @@ public final class MainActivity extends Activity {
  private boolean isModelPicker(){return getIntent().getBooleanExtra(PICK_GM,false);}
 
  private void selectModel(Uri uri,String name){
-  getPreferences(0).edit().putString("uri",uri.toString()).putString("name",name).apply();
+  preferences.edit().putString("uri",uri.toString()).putString("name",name).apply();
   if(isModelPicker()){setResult(RESULT_OK);finish();}
   else{show(1);toast("Ведущий выбран");}
  }
@@ -420,7 +428,7 @@ public final class MainActivity extends Activity {
   text("Потоки CPU");int[] counts={2,4,6,8};Spinner t=spinner(new String[]{"2","4","6","8"});t.setSelection(threads()==2?0:threads()==6?2:threads()==8?3:1);
   text("Максимум токенов ответа");int[] limits={256,384,512,768};Spinner l=spinner(new String[]{"256","384","512","768"});l.setSelection(limit()==256?0:limit()==384?1:limit()==768?3:2);
   text("Температура");float[] temps={0f,0.3f,0.7f,1f};Spinner s=spinner(new String[]{"0","0,3","0,7","1,0"});s.setSelection(temp()==0?0:temp()==0.3f?1:temp()==1?3:2);
-  button("Сохранить настройки",()->{getPreferences(0).edit().putInt("window",windows[w.getSelectedItemPosition()]).putInt("threads",counts[t.getSelectedItemPosition()]).putInt("limit",limits[l.getSelectedItemPosition()]).putFloat("temperature",temps[s.getSelectedItemPosition()]).apply();toast("Настройки сохранены");});
+  button("Сохранить настройки",()->{preferences.edit().putInt("window",windows[w.getSelectedItemPosition()]).putInt("threads",counts[t.getSelectedItemPosition()]).putInt("limit",limits[l.getSelectedItemPosition()]).putFloat("temperature",temps[s.getSelectedItemPosition()]).apply();toast("Настройки сохранены");});
   title("Хранение");caption("Резервная копия каждой кампании доступна в её меню. Ведущие и поисковая модель устанавливаются отдельно.");
  }
  @Override public void onDestroy(){gone=true;pause=true;worker.shutdown();super.onDestroy();}

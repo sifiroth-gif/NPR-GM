@@ -77,7 +77,7 @@ public final class OriginalActivity extends Activity {
             return;
         }
         snapshots=engine.snapshots(this);
-        settings=getSharedPreferences("MainActivity",MODE_PRIVATE);
+        settings=MainActivity.campaignPreferences(this);
         createScreen();
         if(saved!=null) { action.setText(saved.getString("input","")); inputRestored=true; }
         Uri imported=saved==null?getIntent().getData():null;

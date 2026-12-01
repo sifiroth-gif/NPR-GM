@@ -1,8 +1,10 @@
+import errno
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import portable_mobile as mobile
 
@@ -50,6 +52,18 @@ class PortableCampaignTests(unittest.TestCase):
         restored = self.base / "fresh" / "worlds" / imported
         self.assertEqual(json.loads(mobile.memory_view(restored, note["key"]))["rows"], versions)
         self.assertEqual(json.loads(mobile.history(restored)), json.loads(mobile.history(self.root)))
+
+    def test_create_and_checkpoint_with_android_hard_link_policy(self):
+        with mock.patch("os.link", side_effect=PermissionError(errno.EACCES, "hard links are disabled")):
+            identifier = json.loads(mobile.create(self.base, ASSET, "Порт", "Мира", "Берег", ""))["id"]
+            root = self.base / "worlds" / identifier
+            snapshot = self.base / "copy.sqlite"
+            current = mobile.game(root)
+            self.assertTrue(current.checkpoint(snapshot)["ok"])
+            saved = snapshot.read_bytes()
+            with self.assertRaises(FileExistsError):
+                current.checkpoint(snapshot)
+            self.assertEqual(snapshot.read_bytes(), saved)
 
     def test_edit_preferences_and_out_of_game_source(self):
         start = "Ведущему: давай меньше мелодрамы и больше сухого юмора."

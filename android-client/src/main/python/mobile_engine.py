@@ -1,7 +1,10 @@
 """Pinned original NPR source used by offline campaigns and backup verification."""
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import importlib
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -17,6 +20,26 @@ CODE_FINGERPRINTS = {
     "74953c6e6970dee1d01332574e352862f01d9e3a": "c67fc6c7008a22fd32a05c55e8df1651bb7f31398ab9181dccd5bd8014eee79f",
 }
 PACKAGE = "npr_bundled_engine"
+
+
+@contextmanager
+def publish_database(path):
+    # Android denies hard links to app data. Publish the completed database with
+    # an atomic rename, holding a directory lock to avoid replacing a save.
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        if os.path.lexists(path):
+            raise FileExistsError(path)
+        with tempfile.TemporaryDirectory(prefix=".database-", dir=path.parent) as stage:
+            temporary = Path(stage) / path.name
+            temporary.touch(exist_ok=False)
+            yield temporary
+            temporary.rename(path)
+    finally:
+        os.close(directory)
 
 
 def verify_code(directory, revision):
@@ -61,6 +84,7 @@ def packages(base):
         sys.modules[PACKAGE] = module
         try:
             spec.loader.exec_module(module)
+            sys.modules[PACKAGE + ".engine"].new_database = publish_database
         except BaseException:
             for name in tuple(sys.modules):
                 if name == PACKAGE or name.startswith(PACKAGE + "."):
