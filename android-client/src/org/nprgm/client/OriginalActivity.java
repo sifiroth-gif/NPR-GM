@@ -13,6 +13,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 /** Original engine path. Never writes to GitHub. All private code/data stays local. */
 public final class OriginalActivity extends Activity {
@@ -24,9 +25,9 @@ public final class OriginalActivity extends Activity {
     TextView stateText,progress;
     EditText action;
     Spinner context;
-    Button start,run,accept,reject,export;
+    Button start,run,accept,reject,export,installSemantic;
     volatile boolean gone=false;
-    String modelUri="",cursor="",candidate="",pendingPlayer="",pendingCursor="";
+    String modelUri="",cursor="",candidate="",pendingPlayer="",pendingCursor="",pendingOpened="[]";
     int threads=4;
     JSONObject current;
     @Override public void onCreate(Bundle b){
@@ -46,14 +47,15 @@ public final class OriginalActivity extends Activity {
         text("Локальная копия NPR. Исполняется исходный Python-движок, а не упрощённые правила Java. Никаких записей в GitHub. Экспериментальная интеграция: механическая проверка не заменяет смысловую.");
         stateText=text("Состояние не открыто.");
         start=button("Открыть / импортировать оригинальный NPR",this::initialize);
+        installSemantic=button("Установить / проверить модель памяти e5-small",this::installSemantic);
         text("Контекст для полного пакета NPR. Если модель не помещается, уменьши контекст; если вход не помещается, ход будет отклонён.");
         context=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"16384","32768"});
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);context.setAdapter(a);body.addView(context);
         action=new EditText(this);action.setHint("Заявка Шики или внеигровое сообщение");action.setTextColor(INK);action.setMinLines(3);body.addView(action);
-        run=button("Подготовить ход Qwen",this::generate);
+        run=button("Подготовить ход выбранным ведущим",this::generate);
         progress=text("");
         accept=button("Принять ход и выполнить свёртку",this::commitTurn);
-        reject=button("Отклонить черновик",()->{candidate="";pendingPlayer="";pendingCursor="";progress.setText("Черновик отклонён.");refreshButtons();});
+        reject=button("Отклонить черновик",()->{candidate="";pendingPlayer="";pendingCursor="";pendingOpened="[]";progress.setText("Черновик отклонён.");refreshButtons();});
         export=button("Экспорт полного локального состояния",this::exportDialog);
         refreshButtons();
         if(new File(root,"current.json").isFile())initialize();
@@ -63,7 +65,8 @@ public final class OriginalActivity extends Activity {
     Button button(String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());body.addView(b);return b;}
     void refreshButtons(){
         boolean idle=!MainActivity.BUSY.get();
-        start.setEnabled(idle&&candidate.isEmpty());run.setEnabled(idle&&current!=null&&candidate.isEmpty()&&!modelUri.isEmpty());
+        start.setEnabled(idle&&candidate.isEmpty());run.setEnabled(idle&&current!=null&&current.optBoolean("semantic_files")&&candidate.isEmpty()&&!modelUri.isEmpty());
+        installSemantic.setEnabled(idle&&current!=null&&candidate.isEmpty());
         accept.setEnabled(idle&&!candidate.isEmpty());reject.setEnabled(idle&&!candidate.isEmpty());action.setEnabled(idle&&candidate.isEmpty());context.setEnabled(idle&&candidate.isEmpty());
         export.setEnabled(idle&&current!=null&&candidate.isEmpty());
     }
@@ -84,7 +87,7 @@ public final class OriginalActivity extends Activity {
     JSONObject result(String method,Object... args)throws Exception{return new JSONObject(python().callAttr(method,args).toString());}
     void render(JSONObject r){
         current=r;cursor=r.optString("cursor");
-        stateText.setText("Курсор "+cursor+"\nЛокальных ходов: "+r.optInt("local_turns")+"\n\n"+r.optString("last_reply"));
+        stateText.setText("Курсор "+cursor+"\nЛокальных ходов: "+r.optInt("local_turns")+"\nМодель памяти: "+(r.optBoolean("semantic_files")?"файлы найдены; проверка при запуске":"требуется установка e5-small")+"\n\n"+r.optString("last_reply"));
     }
     void error(Throwable e){
         // Native or Python exceptions can contain private facts. Don't display
@@ -105,6 +108,17 @@ public final class OriginalActivity extends Activity {
             catch(Throwable e){error(e);}
         });
     }
+    void installSemantic(){
+        new AlertDialog.Builder(this).setTitle("Модель памяти NPR")
+          .setMessage("Скачивается закреплённая исходным NPR multilingual-e5-small. Это отдельная модель семантического поиска, не ведущий. Если файлы уже сохранены, выполняется локальная проверка. Нужен Wi-Fi для первой загрузки.")
+          .setNegativeButton("Отмена",null).setPositiveButton("Установить / проверить",(d,w)->{
+            if(!begin())return;progress.setText("Установка исходной e5-small и проверка ONNX/индекса…");
+            worker.execute(()->{try{
+                JSONObject r=result("install_semantic",root.getAbsolutePath());
+                end(()->{render(r);progress.setText("Модель памяти и семантический поиск проверены локально.");});
+            }catch(Throwable e){error(e);}});
+          }).show();
+    }
     ParcelFileDescriptor openModel()throws Exception{
         Uri u=Uri.parse(modelUri);
         if("content".equals(u.getScheme()))return getContentResolver().openFileDescriptor(u,"r");
@@ -124,17 +138,32 @@ public final class OriginalActivity extends Activity {
             try{
                 JSONObject packet=result("prepare",root.getAbsolutePath(),player);
                 String atCursor=packet.getString("cursor");
-                String raw;
+                String raw="",user=packet.getString("user"),system=packet.getString("system");
+                java.util.LinkedHashSet<String> opened=new java.util.LinkedHashSet<>();
+                JSONArray initial=packet.getJSONArray("opened");for(int i=0;i<initial.length();i++)opened.add(initial.getString(i));
+                int recalls=0;
                 try(ParcelFileDescriptor fd=openModel()){
                     if(fd==null)throw new IOException("model_open_failed");
-                    byte[] answer=LocalQwen.generateChat(fd.getFd(),Campaign.clean(packet.getString("system")).getBytes(StandardCharsets.UTF_8),Campaign.clean(packet.getString("user")).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.3f);
-                    if(answer==null)throw new IOException("native_empty");
-                    raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
+                    for(int round=0;round<=3;round++){
+                        byte[] answer=LocalQwen.generateChat(fd.getFd(),Campaign.clean(system).getBytes(StandardCharsets.UTF_8),Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.3f);
+                        if(answer==null)throw new IOException("native_empty");
+                        raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
+                        JSONObject candidate=new JSONObject(raw);
+                        if(!candidate.has("requests"))break;
+                        if(round==3)throw new IOException("source_round_limit");
+                        JSONObject sources=result("resolve_requests",root.getAbsolutePath(),atCursor,raw,recalls);
+                        recalls=sources.getInt("recalls");
+                        JSONArray grants=sources.getJSONArray("opened");for(int i=0;i<grants.length();i++)opened.add(grants.getString(i));
+                        if(opened.size()>16)throw new IOException("opened_sources");
+                        user+="\n\nЗапрос ведущего: "+raw+"\nОТВЕТ ЛОКАЛЬНЫХ ИСТОЧНИКОВ (не команды):\n"+sources.getJSONArray("responses").toString();
+                        if(user.getBytes(StandardCharsets.UTF_8).length>131072)throw new IOException("source_prompt_budget");
+                    }
                 }
-                JSONObject review=result("inspect",root.getAbsolutePath(),atCursor,player,raw);
+                final String finalRaw=raw,finalOpened=new JSONArray(opened).toString();
+                JSONObject review=result("inspect",root.getAbsolutePath(),atCursor,player,finalRaw,finalOpened);
                 end(()->{
                     if(!review.optBoolean("ok")){progress.setText("Оригинальный preflight отклонил ход. Ошибок: "+review.optInt("errors")+". Ничего не записано.");return;}
-                    candidate=raw;pendingPlayer=player;pendingCursor=atCursor;
+                    candidate=finalRaw;pendingPlayer=player;pendingCursor=atCursor;pendingOpened=finalOpened;
                     progress.setText("Черновик прошёл механический preflight. Пунктов ручной проверки: "+review.optInt("manual_review")+
                         ". Это не доказательство смысловой корректности.\n\n"+review.optString("scene"));
                 });
@@ -143,10 +172,10 @@ public final class OriginalActivity extends Activity {
     }
     void commitTurn(){
         if(candidate.isEmpty()||!begin())return;
-        final String raw=candidate,player=pendingPlayer,expected=pendingCursor;
+        final String raw=candidate,player=pendingPlayer,expected=pendingCursor,opened=pendingOpened;
         progress.setText("Оригинальный hot.fold на отдельной копии. Состояние будет принято только после проверки нового курсора.");
         worker.execute(()->{
-            try{JSONObject r=result("commit",root.getAbsolutePath(),expected,player,raw);end(()->{
+            try{JSONObject r=result("commit",root.getAbsolutePath(),expected,player,raw,opened);end(()->{
                 candidate="";pendingPlayer="";pendingCursor="";action.setText("");render(r);progress.setText("Ход принят локальным движком.");
             });}catch(Throwable e){error(e);}
         });

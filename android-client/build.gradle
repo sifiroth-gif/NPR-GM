@@ -9,8 +9,8 @@ android {
         applicationId 'org.nprgm.client'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.5.0'
+        versionCode 5
+        versionName '0.6.0'
         ndk { abiFilters 'arm64-v8a' }
     }
     sourceSets {
@@ -33,4 +33,8 @@ chaquopy {
     defaultConfig {
         version = '3.11'
     }
+}
+
+dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
 }

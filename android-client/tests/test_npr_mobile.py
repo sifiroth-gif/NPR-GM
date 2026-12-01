@@ -66,7 +66,7 @@ class AdapterTests(unittest.TestCase):
                    "turn_file":m.blob((state/"recovery/TURN.json").read_bytes())}
                 m.atomic(state/"recovery/NEXT.json",n)
                 m.atomic(state/"recovery/HOT.json",{"cursor":t["id"]})
-                return {"applied":[t["id"]],"errors":[]}
+                return {"applied":[t["id"]],"errors":[],"meaning":{"status":"current"}}
         class Preflight:
             def inspect(self,*a,**k):return {"mechanical_ok":True,"errors":[],"review":[]}
         with tempfile.TemporaryDirectory() as d:
@@ -79,7 +79,7 @@ class AdapterTests(unittest.TestCase):
             m.atomic(rec/"NEXT.json",{"schema":"npr-next/1","cursor":t["id"],"next_id":"s01.text.002","fold_errors":[],"turn_file":m.blob((rec/"TURN.json").read_bytes())})
             m.atomic(root/"current.json",{"generation":generation,"cursor":t["id"],"local_turns":0})
             candidate={"at":"0001-01-01T00:00:00","place":"place","gm":"FAIL","line":"line","d":{"scene":{"present":[]}}}
-            with patch.object(m,"engines",return_value=(Hot(),Preflight())):
+            with patch.object(m,"engines",return_value=(Hot(),Preflight())), patch.object(m,"configure_semantic"):
                 with self.assertRaises(ValueError):m.commit(root,t["id"],"action",json.dumps(candidate))
                 self.assertEqual(m.load(root/"current.json")["generation"],generation)
                 self.assertEqual(len(list((root/"states").iterdir())),1)
@@ -93,5 +93,36 @@ class AdapterTests(unittest.TestCase):
                 with zipfile.ZipFile(root/"backup.zip") as z:
                     self.assertIn("state/recovery/TURN.json",z.namelist())
                     self.assertEqual(json.loads(z.read("state/recovery/TURN.json"))["gm"],"accepted")
+
+
+    def test_source_access_bounds_and_precedence(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);code=root/"code";state=root/"state"
+            for target in (code,state):(target/"memory").mkdir(parents=True)
+            (code/"memory/INDEX.md").write_text("code",encoding="utf-8")
+            (state/"memory/INDEX.md").write_text("state\nsecond",encoding="utf-8")
+            item,grant=m.read_source(code,state,{"op":"read","path":"memory/INDEX.md"})
+            self.assertEqual(item["text"],"state\nsecond")
+            self.assertEqual(grant,"memory/INDEX.md")
+            item,grant=m.read_source(code,state,{"op":"read","path":"memory/INDEX.md","start":1,"end":1})
+            self.assertIsNone(grant)
+            self.assertEqual(item["text"],"state")
+            with self.assertRaises(ValueError):m.source_path(code,state,"memory/../../private")
+            with self.assertRaises(ValueError):m.source_path(code,state,"/etc/passwd")
+            with self.assertRaises(ValueError):m.source_path(code,state,"memory/.hidden.md")
+            (state/"memory/big.md").write_text("a"*12001,encoding="utf-8")
+            self.assertEqual(m.read_source(code,state,{"op":"read","path":"memory/big.md"})[0]["status"],"requires_range")
+
+    def test_semantic_stamp_detects_changed_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            sums={}
+            for name in m.E5_FILES:
+                (root/name).write_bytes(name.encode())
+                sums[name]=m.digest_file(root/name)
+            m.atomic(root/"MODEL.json",{"repo":m.E5_REPO,"revision":m.E5_REVISION,"sha256":sums})
+            self.assertTrue(m.verified_model(root,full=True))
+            (root/"tokenizer.json").write_bytes(b"changed")
+            self.assertFalse(m.verified_model(root,full=True))
 
 if __name__=="__main__":unittest.main()
