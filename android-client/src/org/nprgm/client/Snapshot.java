@@ -11,7 +11,6 @@ import java.util.zip.*;
 
 /** Read-only, immutable branch snapshots. No campaign contents in source or logs. */
 final class Snapshot {
-    static final String API="https://api.github.com/repos/sifiroth-gif/NPR";
     static final long MAX_ZIP=512L*1024*1024, MAX_TREE=2L*1024*1024*1024;
     private static final int MAX_FILE=16*1024*1024;
     static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.ROOT,"%02x",x&255));return s.toString();}
@@ -39,24 +38,24 @@ final class Snapshot {
         ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[32768];int n;
         while((n=in.read(b))!=-1){if(n==0)continue;if(o.size()>(long)max-n)throw new IOException("file_limit");o.write(b,0,n);}return o.toByteArray();
     }
-    private static JSONObject apiJson(String path,String token)throws Exception{
-        HttpURLConnection c=connect(new URL(API+path),token);
+    private static JSONObject apiJson(EngineChoice engine,String path,String token)throws Exception{
+        HttpURLConnection c=connect(new URL(engine.api()+path),token);
         try{
             int status=c.getResponseCode();if(status!=200)throw new IOException("github_http_"+status);
             try(InputStream in=c.getInputStream()){return new JSONObject(new String(read(in,MAX_FILE),StandardCharsets.UTF_8));}
         }finally{c.disconnect();}
     }
-    static String revision(String branch,String token)throws Exception{
-        return sha(apiJson("/commits/"+URLEncoder.encode(branch,"UTF-8"),token));
+    static String revision(EngineChoice engine,String branch,String token)throws Exception{
+        return sha(apiJson(engine,"/commits/"+URLEncoder.encode(branch,"UTF-8"),token));
     }
-    private static void download(String rev,String token,File out)throws Exception{
+    private static void download(EngineChoice engine,String rev,String token,File out)throws Exception{
         if(!rev.matches("[0-9a-f]{40}"))throw new IOException("invalid_revision");
-        HttpURLConnection c=connect(new URL(API+"/zipball/"+rev),token);
+        HttpURLConnection c=connect(new URL(engine.api()+"/zipball/"+rev),token);
         try{
             int status=c.getResponseCode();
-            if(status==302||status==301||status==307){
+            if(status==302||status==301||status==307||status==303||status==308){
                 String loc=c.getHeaderField("Location");if(loc==null)throw new IOException("missing_redirect");
-                URL u=new URL(loc);if(!u.getHost().equals("codeload.github.com"))throw new IOException("invalid_redirect");
+                URL u=new URL(loc);if(!u.getHost().equals("codeload.github.com")||!u.getPath().startsWith("/sifiroth-gif/"+engine.repository+"/"))throw new IOException("invalid_redirect");
                 c.disconnect();c=connect(u,"");status=c.getResponseCode();
             }
             if(status!=200)throw new IOException("github_http_"+status);
@@ -116,25 +115,62 @@ final class Snapshot {
         if(coherent)summary.put("last_reply",t.getString("gm"));
         return summary;
     }
-    static JSONObject sync(File root,String token)throws Exception{
-        if(token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("invalid_token");
-        String code=revision("main",token),rev=revision("game-state/shiki",token);
-        File dest=new File(root,UUID.randomUUID().toString());if(!dest.mkdirs())throw new IOException("storage");
+    static JSONObject sync(EngineChoice engine,File root,String token)throws Exception{
+        validateToken(token);
+        String code=revision(engine,"main",token);
+        String rev=revision(engine,engine.branch,token);
+        String rng=engine==EngineChoice.BLEACH?revision(engine,"rng-live",token):"";
+        File dest=new File(root,UUID.randomUUID().toString());
+        if(!dest.mkdirs())throw new IOException("storage");
         boolean ok=false;
         try{
             File main=new File(dest,"main.zip"),state=new File(dest,"state.zip");
-            download(code,token,main);download(rev,token,state);
+            download(engine,code,token,main);
+            download(engine,rev,token,state);
             JSONObject summary;
-            try(Archive a=new Archive(main);Archive b=new Archive(state)){summary=validate(a,b,code,rev);}
+            try(Archive a=new Archive(main);Archive b=new Archive(state)){
+                if(engine==EngineChoice.SHIKI){
+                    summary=validate(a,b,code,rev);
+                }else{
+                    a.require("game_state_restore.py","gm_scene_gate.py","manifests/ACTIVE_BASELINE.json");
+                    b.require("INDEX.json","published/HEAD.sqlite");
+                    File journal=new File(dest,"rng.zip");
+                    download(engine,rng,token,journal);
+                    try(Archive c=new Archive(journal)){c.require("rng_journal.json");}
+                    summary = new JSONObject().put("code",code).put("state",rev).put("rng",rng).put("coherent",true);
+                }
+            }
             summary.put("snapshot_dir",dest.getName());
-            // Preserve a previously good snapshot when the remote cursor is not folded.
             if(!summary.getBoolean("coherent"))throw new IOException("cursor_not_folded_or_errors");
             AtomicFile pointer=new AtomicFile(new File(root,"current.json"));
             FileOutputStream os=pointer.startWrite();
             try{os.write(summary.toString().getBytes(StandardCharsets.UTF_8));pointer.finishWrite(os);}
             catch(Exception e){pointer.failWrite(os);throw e;}
-            ok=true;return summary;
-        }finally{if(!ok){File[] children=dest.listFiles();if(children!=null)for(File f:children)f.delete();dest.delete();}}
+            ok=true;
+            return summary;
+        }finally{
+            if(!ok){File[] children=dest.listFiles();if(children!=null)for(File f:children)f.delete();dest.delete();}
+        }
+    }
+
+    static void validateToken(String token)throws IOException{
+        if(token.length()>512||token.indexOf('\r')>=0||token.indexOf('\n')>=0)throw new IOException("invalid_token");
+    }
+
+    static void restoreCode(EngineChoice engine,String revision,String token,File out)throws Exception{
+        validateToken(token);
+        if(!revision.matches("[0-9a-f]{40}"))throw new IOException("invalid_revision");
+        String head=revision(engine,"main",token);
+        if(!head.equals(revision)){
+            JSONObject check=apiJson(engine,"/compare/"+revision+"..."+head+"?per_page=1",token);
+            boolean ancestor="ahead".equals(check.optString("status"))&&
+                revision.equals(check.getJSONObject("merge_base_commit").getString("sha"));
+            if(!ancestor)throw new IOException("trusted_code_required");
+        }
+        download(engine,revision,token,out);
+        try(Archive archive=new Archive(out)){
+            archive.require(engine==EngineChoice.SHIKI?"rpg_engine/hot.py":"game_state_restore.py");
+        }
     }
     static JSONObject current(File root)throws Exception{
         AtomicFile a=new AtomicFile(new File(root,"current.json"));

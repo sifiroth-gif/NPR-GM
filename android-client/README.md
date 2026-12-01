@@ -1,4 +1,13 @@
-# Android client 0.2 — integration spike (not playable campaign)
+# NPR GM для Android
+
+**Версия 1.0.0 · Android 8+ · ARM64.** Устанавливается рядом с прототипами 0.x. Через «Кампании» загружаются полные текущие деревья исходников и игровых веток. Для Bleach нужен токен GitHub с `Contents: read` на `Bleach-RPG-`. Он используется в рамках запроса. Для Шики доступно публичное чтение. Ведущий выбирается во вкладке «Ведущие». Память E5 устанавливается отдельно и используется для поиска по смыслу. Подготовка полного индекса Bleach выполняется в кампании и может занять время.
+
+Меню кампании открывает хронику, резервное копирование и восстановление. Резервная копия содержит закрытые записи ведущего. При восстановлении обновляется локальная копия. Если на телефоне отсутствует соответствующая версия движка, она проверяется и загружается с GitHub.
+
+Сборка `bash android-client/build.sh` использует Gradle 8.9, Android SDK 35, Build Tools 35.0.0, NDK 28.2.13676358, JDK 17+, Python 3.11 и Rust. Производственная подпись задаётся через `NPR_SIGNING_KEYSTORE`, `NPR_SIGNING_STOREPASS` и необязательный `NPR_SIGNING_ALIAS`. Сборка для проверки без этих переменных выдаёт отдельный APK с именем `NPR-GM-1.0.0-ci.apk`.
+
+## История прототипов 0.x
+
 Owner requests continuation of existing NPR/Shiki campaign, GitHub connectivity, and on-device Qwen. Source NPR inspected read-only: current NEXT npr-next/1, TURN npr-turn/2, cursor==turn.id and turn_file==actual TURN blob at observed read; fold errors empty. Do not copy private source contents, cursor values, or campaign SHAs into this repo.
 
 New separate package org.nprgm.client: read-only GitHub REST GET using optional fine-grained PAT restricted to NPR Contents read; only api.github.com gets Authorization, only HTTPS codeload redirect without token. Token not persisted; no backup. Full current-tree ZIP snapshots of main and game-state/shiki pinned by resolved commits; not full Git commit history or guarantee every previously deleted file is present. Verify ZIP CRC, count/size caps, required rule/history files and NEXT/TURN SHA-1 Git blob, cursor equality, fold/state errors. Atomically replace private current pointer only for coherent snapshots; retain prior snapshot. No GitHub writes, no external inference endpoint, no private files in CI. Last published GM text displayed only when coherent. Snapshot access and archive semantics not yet tested on device; no semantic source validation or full overlay chain in this spike. No authentication token should be sent to chat.

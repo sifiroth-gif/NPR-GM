@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
     paths: ['android-client/**', '.github/workflows/android-client.yml']
+  pull_request:
+    paths: ['android-client/**', '.github/workflows/android-client.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -36,7 +39,7 @@ jobs:
         run: bash android-client/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NPR-GM-Client-0.6
+          name: NPR-GM-Android
           path: android-client/dist/
           if-no-files-found: error
           retention-days: 7

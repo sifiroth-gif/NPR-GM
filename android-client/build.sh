@@ -9,7 +9,7 @@ trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/test" build/native-libs/arm64-v8a build/native-assets/licenses dist
 javac -encoding UTF-8 -d "$out/test" src/org/nprgm/client/ModelCatalog.java tests/org/nprgm/client/CatalogTest.java
 java -cp "$out/test" org.nprgm.client.CatalogTest
-PYTHONPATH=src/main/python python3 -m unittest discover -s tests -p test_npr_mobile.py -v
+PYTHONPATH=src/main/python python3 -m unittest discover -s tests -v
 git clone --depth 1 --branch b12678 https://github.com/ggml-org/llama.cpp.git "$out/llama"
 git -C "$out/llama" rev-parse HEAD
 cp "$out/llama/LICENSE" build/native-assets/licenses/llama.cpp.txt
@@ -29,9 +29,20 @@ gradle --no-daemon assembleRelease
 apk="$(find build/outputs/apk/release -name '*-unsigned.apk' -type f | head -1)"
 test -n "$apk"
 "$bt/zipalign" -f -P 16 4 "$apk" "$out/aligned.apk"
-keytool -genkeypair -keystore "$out/lab.jks" -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NPR-GM Client,O=Prototype"
-"$bt/apksigner" sign --ks "$out/lab.jks" --ks-key-alias lab --ks-pass pass:android --key-pass pass:android --out dist/NPR-GM-Client-0.6.apk "$out/aligned.apk"
-"$bt/apksigner" verify --verbose --print-certs dist/NPR-GM-Client-0.6.apk
-"$bt/aapt2" dump badging dist/NPR-GM-Client-0.6.apk
-(cd dist && sha256sum NPR-GM-Client-0.6.apk > SHA256SUMS)
+artifact="dist/NPR-GM-1.0.0.apk"
+if [ -n "${NPR_SIGNING_KEYSTORE:-}" ]; then
+    : "${NPR_SIGNING_STOREPASS:?Signing password required}"
+    "$bt/apksigner" sign --ks "$NPR_SIGNING_KEYSTORE" --ks-key-alias "${NPR_SIGNING_ALIAS:-npr-gm}" \
+        --ks-pass env:NPR_SIGNING_STOREPASS --out "$artifact" "$out/aligned.apk"
+else
+    artifact="dist/NPR-GM-1.0.0-ci.apk"
+    keytool -genkeypair -keystore "$out/ci.jks" -storepass android -keypass android \
+        -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NPR GM CI"
+    "$bt/apksigner" sign --ks "$out/ci.jks" --ks-key-alias ci --ks-pass pass:android \
+        --out "$artifact" "$out/aligned.apk"
+fi
+"$bt/apksigner" verify --verbose --print-certs "$artifact"
+"$bt/zipalign" -c -P 16 4 "$artifact"
+"$bt/aapt2" dump badging "$artifact"
+(cd dist && sha256sum "${artifact##*/}" > SHA256SUMS)
 rm -f dist/*.idsig

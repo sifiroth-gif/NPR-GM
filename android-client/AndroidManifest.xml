@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
->
- 
- <uses-permission android:name="android.permission.INTERNET"/>
- <application android:label="NPR-GM Client" android:theme="@android:style/Theme.Material.NoActionBar"
- android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
- <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
- <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
- </activity>
- <activity android:name=".OriginalActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
- </application>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="NPR GM" android:icon="@drawable/npr_icon" android:theme="@style/NprTheme"
+        android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true"
+        android:enableOnBackInvokedCallback="false">
+        <activity android:name="org.nprgm.client.MainActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="org.nprgm.client.OriginalActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
 </manifest>

@@ -2,6 +2,7 @@
 app-private GitHub snapshot. No game repository writes. All folds staged.
 """
 import contextlib
+import fcntl
 import hashlib
 import importlib
 import json
@@ -12,6 +13,7 @@ import shutil
 import stat
 import sys
 import uuid
+import urllib.request
 import zipfile
 
 MAX_TREE = 2 * 1024**3
@@ -33,6 +35,13 @@ def atomic(path, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # The rename was already published.
+    finally:
+        os.close(fd)
 
 def blob(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
@@ -41,13 +50,13 @@ def ident(value):
     require(isinstance(value, str) and re.fullmatch(r"[a-f0-9-]{36}", value), "invalid_local_id")
     return value
 
-def extract(src, dest):
+def extract(src, dest, prefix=None):
     """No executable links, path traversal, duplicate files, or .git metadata."""
     dest = Path(dest)
     dest.mkdir()
     with zipfile.ZipFile(src) as z:
         total = 0
-        root = None
+        root = prefix
         seen = set()
         for item in z.infolist():
             name = item.filename
@@ -56,6 +65,8 @@ def extract(src, dest):
                     and ".." not in p.parts and ".git" not in p.parts, "archive_path")
             require(bool(p.parts), "archive_path")
             root = p.parts[0] if root is None else root
+            if prefix is not None and p.parts[0] != prefix:
+                continue
             require(p.parts[0] == root, "archive_root")
             mode = (item.external_attr >> 16) & 0xffff
             require(not stat.S_ISLNK(mode), "archive_link")
@@ -75,6 +86,7 @@ def extract(src, dest):
             with z.open(item) as a, target.open("xb") as b:
                 shutil.copyfileobj(a, b, 256*1024)
             require(target.stat().st_size == item.file_size, "archive_size")
+        require(seen, "empty_archive")
 
 def anchor(state):
     n = load(state/"recovery/NEXT.json")
@@ -90,10 +102,11 @@ def engines(code):
     """Do not switch imported engine versions in a running interpreter."""
     code = Path(code).resolve()
     old = sys.modules.get("rpg_engine")
-    if old is not None:
-        require(Path(old.__file__).resolve().is_relative_to(code), "engine_restart_required")
-    else:
-        sys.path.insert(0,str(code))
+    if old is not None and not Path(old.__file__).resolve().is_relative_to(code):
+        clear_engine(Path(old.__file__).resolve().parents[1])
+        old = None
+    if old is None:
+        sys.path.insert(0, str(code))
     hot = importlib.import_module("rpg_engine.hot")
     preflight = importlib.import_module("rpg_engine.preflight")
     for module in (hot, preflight):
@@ -104,49 +117,82 @@ def current(root):
     root = Path(root)
     info = load(root/"current.json")
     state = root/"states"/ident(info["generation"])
-    code = root/"code"
+    code_name = info.get("code_dir", "code")
+    if code_name != "code":
+        require(isinstance(code_name,str) and code_name.startswith("code-"), "engine_missing")
+        ident(code_name.removeprefix("code-"))
+    code = root/code_name
     n,t = anchor(state)
     require(info["cursor"]==n["cursor"],"pointer_cursor")
     return info,code,state,n,t
 
+@contextlib.contextmanager
+def exclusive(root):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    with (root/".writer").open("a+b") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def verify_state(code, state, cursor):
+    n, _ = anchor(state)
+    require(n["cursor"] == cursor, "snapshot_cursor")
+    require((state/"recovery/HOT.json").is_file() and (state/"recovery/GM_ONLY.json").is_file(), "state_missing")
+    require((state/"archive/deltas").is_dir(), "delta_archive_missing")
+    require((code/"rpg_engine/__init__.py").is_file(), "engine_missing")
+    hot, _ = engines(code)
+    state_obj, _ = hot._read_state(state)
+    require(state_obj.get("cursor", {}).get("id") == cursor, "hot_cursor")
+
+
 def init(root, snapshots):
-    root,snapshots=Path(root),Path(snapshots)
-    if (root/"current.json").is_file():
+    root, snapshots = Path(root), Path(snapshots)
+    with exclusive(root):
+        if (root/"current.json").is_file():
+            return status(root)
+        source = load(snapshots/"current.json")
+        require(source.get("coherent") is True, "snapshot_unready")
+        origin = snapshots/ident(source["snapshot_dir"])
+        code = root/"code"
+        generation = str(uuid.uuid4())
+        state = root/"states"/generation
+        state.parent.mkdir(exist_ok=True)
+        if code.exists():
+            shutil.rmtree(code)
+        try:
+            extract(origin/"main.zip", code)
+            extract(origin/"state.zip", state)
+            verify_state(code, state, source["cursor"])
+            atomic(root/"current.json", {"generation": generation, "cursor": source["cursor"],
+                   "code_revision": source["code"], "state_revision": source["state"], "local_turns": 0})
+        except BaseException:
+            if not (root/"current.json").exists():
+                shutil.rmtree(state, ignore_errors=True)
+                clear_engine(code)
+                shutil.rmtree(code, ignore_errors=True)
+            raise
         return status(root)
-    source=load(snapshots/"current.json")
-    require(source.get("coherent") is True,"snapshot_unready")
-    origin=snapshots/ident(source["snapshot_dir"])
-    root.mkdir(parents=True,exist_ok=True)
-    require(not (root/"code").exists(),"unfinished_initialization")
-    generation=str(uuid.uuid4())
-    state=root/"states"/generation
-    state.parent.mkdir(exist_ok=True)
-    code=root/"code"
-    try:
-        extract(origin/"main.zip",code)
-        extract(origin/"state.zip",state)
-        n,t=anchor(state)
-        require(n["cursor"]==source["cursor"],"snapshot_cursor")
-        require((state/"recovery/HOT.json").is_file() and (state/"recovery/GM_ONLY.json").is_file(),"state_missing")
-        require((state/"archive/deltas").is_dir(),"delta_archive_missing")
-        require((code/"rpg_engine/__init__.py").is_file(),"engine_missing")
-        # Parse real HOT/GM_ONLY, including compressed truth, without mutating.
-        hot,_=engines(code)
-        state_obj,_=hot._read_state(state)
-        require(state_obj.get("cursor",{}).get("id")==n["cursor"],"hot_cursor")
-        atomic(root/"current.json",{"generation":generation,"cursor":n["cursor"],"code_revision":source["code"],"state_revision":source["state"],"local_turns":0})
-    except BaseException:
-        # Imported module references cannot be safely reloaded in this process.
-        shutil.rmtree(state,ignore_errors=True)
-        if "rpg_engine" not in sys.modules:
-            shutil.rmtree(code,ignore_errors=True)
-        raise
-    return status(root)
+
+
+def clear_engine(code):
+    code = str(code.resolve())
+    engine = sys.modules.get("rpg_engine")
+    if engine is not None and Path(engine.__file__).resolve().is_relative_to(code):
+        for name in tuple(sys.modules):
+            if name == "rpg_engine" or name.startswith("rpg_engine."):
+                del sys.modules[name]
+    if code in sys.path:
+        sys.path.remove(code)
 
 
 E5_REPO="intfloat/multilingual-e5-small"
 E5_REVISION="ffdcc22a9a5c973ef0470385cef91e1ecb461d9f"
-E5_FILES={"model.onnx","tokenizer.json"}
+E5_WEIGHTS = {
+    "model.onnx": ("onnx/model.onnx", 470268510, "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"),
+    "tokenizer.json": ("tokenizer.json", 17082730, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"),
+}
+E5_FILES = set(E5_WEIGHTS)
 _ENCODERS={}
 
 def semantic_folder(root):
@@ -164,73 +210,96 @@ def verified_model(folder, full=False):
         if info.get("repo")!=E5_REPO or info.get("revision")!=E5_REVISION:
             return False
         sums=info.get("sha256") or {}
-        for name in E5_FILES:
-            path=folder/name
-            if not path.is_file() or path.stat().st_size==0 or not re.fullmatch(r"[a-f0-9]{64}",sums.get(name,"")):
+        for name, (_, size, sha) in E5_WEIGHTS.items():
+            path = folder/name
+            if not path.is_file() or path.stat().st_size != size or sums.get(name) != sha:
                 return False
-            if full and digest_file(path)!=sums[name]:return False
+            if full and digest_file(path) != sha:
+                return False
         return True
     except (OSError,ValueError,TypeError):
         return False
 
 class MobileE5:
-    def __init__(self,folder,model_id):
-        self.folder=str(folder);self.id=model_id
+    def __init__(self,folder,model_id,max_tokens=512):
+        self.folder=str(folder)
+        self.id=model_id
+        self.max_tokens=max_tokens
     def __call__(self,texts):
         from java import jarray,jclass
         java_encoder=jclass("org.nprgm.client.SemanticEncoder")
-        out=java_encoder.encode(self.folder,jarray(jclass("java.lang.String"))(texts))
+        out=java_encoder.encode(self.folder,jarray(jclass("java.lang.String"))(texts),self.max_tokens)
         result=[[float(x) for x in v] for v in out]
         require(len(result)==len(texts) and all(len(v)==384 for v in result),"semantic_shape")
         return result
 
-def configure_semantic(root):
-    info,code,state,n,t=current(root)
-    engines(code)
-    meaning=importlib.import_module("rpg_engine.meaning")
-    require(meaning.REPO==E5_REPO and meaning.REVISION==E5_REVISION and set(meaning.FILES)==E5_FILES,"semantic_model_revision")
-    folder=semantic_folder(root)
-    key=str(folder)
+def memory_encoder(root, max_tokens=512):
+    folder = semantic_folder(root)
+    key = (str(folder), max_tokens)
     if key not in _ENCODERS:
-        require(verified_model(folder,full=True),"semantic_install_required")
-        enc=MobileE5(folder,meaning.MODEL_ID)
-        # Actual JNI/ONNX execution, not existence of two files.
-        probe=enc(["query: проверка памяти"])
-        require(abs(sum(x*x for x in probe[0])-1)<0.001,"semantic_probe")
-        _ENCODERS[key]=enc
-    enc=_ENCODERS[key]
-    # Replace only the execution backend. Original index, pooling contract,
-    # scoring, memory graph and fold are unchanged.
-    meaning.encoder=lambda:enc
-    return meaning,enc
+        require(verified_model(folder, full=True), "semantic_install_required")
+        enc = MobileE5(folder, f"{E5_REPO}@{E5_REVISION[:7]}", max_tokens)
+        probe = enc(["query: проверка памяти"])
+        require(abs(sum(x*x for x in probe[0])-1) < 0.001, "semantic_probe")
+        _ENCODERS[key] = enc
+    return _ENCODERS[key]
+
+
+def install_memory(root):
+    folder = semantic_folder(root)
+    if not verified_model(folder, full=True):
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        require(shutil.disk_usage(folder.parent).free > sum(x[1] for x in E5_WEIGHTS.values()), "disk_space")
+        stage = folder.parent/("download-" + str(uuid.uuid4()))
+        stage.mkdir()
+        try:
+            sums = {}
+            for name, (remote, size, sha) in E5_WEIGHTS.items():
+                url = f"https://huggingface.co/{E5_REPO}/resolve/{E5_REVISION}/{remote}?download=true"
+                digest = hashlib.sha256()
+                count = 0
+                with urllib.request.urlopen(url, timeout=60) as response, (stage/name).open("xb") as output:
+                    for block in iter(lambda: response.read(1024*1024), b""):
+                        count += len(block)
+                        require(count <= size, "semantic_size")
+                        digest.update(block)
+                        output.write(block)
+                    output.flush()
+                    os.fsync(output.fileno())
+                require(count == size and digest.hexdigest() == sha, "semantic_checksum")
+                sums[name] = sha
+            atomic(stage/"MODEL.json", {"repo": E5_REPO, "revision": E5_REVISION, "sha256": sums})
+            if folder.exists():
+                shutil.rmtree(folder)
+            os.replace(stage, folder)
+            _ENCODERS.clear()
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+    memory_encoder(root)
+
+
+def configure_semantic(root):
+    _, code, _, _, _ = current(root)
+    engines(code)
+    meaning = importlib.import_module("rpg_engine.meaning")
+    require(meaning.REPO == E5_REPO and meaning.REVISION == E5_REVISION and set(meaning.FILES) == E5_FILES,
+            "semantic_model_revision")
+    enc = memory_encoder(root)
+    meaning.encoder = lambda: enc
+    return meaning, enc
+
 
 def install_semantic(root):
-    info,code,state,n,t=current(root)
-    engines(code)
-    meaning=importlib.import_module("rpg_engine.meaning")
-    require(meaning.REPO==E5_REPO and meaning.REVISION==E5_REVISION and set(meaning.FILES)==E5_FILES,"semantic_model_revision")
-    folder=semantic_folder(root)
-    if not verified_model(folder,full=True):
-        require(not folder.exists(),"semantic_corrupt_remove_required")
-        folder.parent.mkdir(parents=True,exist_ok=True)
-        stage=folder.parent/("download-"+str(uuid.uuid4()))
-        try:
-            # Original pinned HF download; stamp records observed SHA256.
-            meaning.fetch(stage)
-            require(verified_model(stage,full=True),"semantic_checksum")
-            os.replace(stage,folder)
-        finally:
-            shutil.rmtree(stage,ignore_errors=True)
-    _,enc=configure_semantic(root)
-    # Confirm that original semantic search can actually read the saved index.
-    found=meaning.search(state,"память",enc=enc,limit=1)
-    require(found is not None,"semantic_index_missing")
+    install_memory(root)
+    _, _, state, _, _ = current(root)
+    meaning, enc = configure_semantic(root)
+    require(meaning.search(state, "память", enc=enc, limit=1) is not None, "semantic_index_missing")
     return status(root)
 
 def status(root):
     info,code,state,n,t=current(root)
     return json.dumps({"cursor":n["cursor"],"next_id":n["next_id"],"local_turns":info["local_turns"],
-                       "last_reply":t.get("gm",""),"at":(n.get("lag") or {}).get("at",""),"semantic_files":verified_model(semantic_folder(root))},ensure_ascii=False)
+                       "last_reply":t.get("gm",""),"last_player":t.get("player",""),"at":(n.get("lag") or {}).get("at",""),"semantic_files":verified_model(semantic_folder(root))},ensure_ascii=False)
 
 def safe_text(path, max_chars):
     s=path.read_text(encoding="utf-8")
@@ -256,7 +325,7 @@ def memory_pages(state,n):
         pages.append(("memory/npc/"+actor+".md",raw))
     return pages
 
-def history_sources(code,state,n,player):
+def history_sources(code,state,n,player, *, contextual=True):
     """Original heuristic index, re-open exact primary sources and verify hash.
     Results are candidates, not assertions about chronology or actor knowledge.
     """
@@ -268,7 +337,7 @@ def history_sources(code,state,n,player):
     context=" ".join(str(x) for x in (n.get("place",""),(n.get("scene_context") or {}).get("situation","")))
     meaning,enc=configure_semantic(state.parent.parent)
     recall=importlib.import_module("rpg_engine.recall_request")
-    result=recall.ask(code,state,player+" "+context,limit=9,index=index,enc=enc)
+    result=recall.ask(code,state,player+" "+context if contextual else player,limit=18,index=index,enc=enc)
     require(result.get("mode")=="слова+смысл","semantic_index_unavailable")
     by_id={row["id"]:row for row in index["records"]}
     out=[]
@@ -440,7 +509,14 @@ def prepare(root, player):
       "После чтений верни окончательный JSON хода. Запись TURN и свёртку делает приложение.")
     # Keep the complete NEXT, character text and actual last published scene.
     char=safe_text(code/"campaigns/shiki/SHIKI.md",30000)
-    packet=json.dumps(n,ensure_ascii=False,separators=(",",":"))
+    # The complete NEXT remains the input to the original validator. Omit
+    # transport metadata, and keep the full capability catalogue addressable.
+    view = {k:v for k,v in n.items() if k not in {"write", "turn_file", "rule", "state_sources"}}
+    capabilities = view.get("capabilities")
+    if isinstance(capabilities, dict) and "catalog" in capabilities:
+        view["capabilities"] = {key:value for key,value in capabilities.items() if key != "catalog"}
+        view["capabilities"]["catalog_source"] = "recovery/NEXT.json · capabilities.catalog; см. ref/TECHNIQUES.md"
+    packet=json.dumps(view,ensure_ascii=False,separators=(",",":"))
     require(len(packet)<=80000,"packet_budget")
     pages=memory_pages(state,n)
     historical=history_sources(code,state,n,player)
@@ -462,6 +538,8 @@ def make_turn(n,player,candidate,first,opened=()):
     require(isinstance(c.get("read",[]),list) and not c.get("read"),"unverified_read")
     require(isinstance(c.get("used",[]),list) and all(isinstance(x,str) for x in c.get("used",[])),"used")
     require(isinstance(c.get("d",{}),dict),"delta")
+    if c.get("kind") == "ooc":
+        require(set(c.get("d", {})) <= {"directive_ops", "canon+"} and not c.get("used"), "ooc_mutation")
     turn={k:v for k,v in c.items() if k not in ("used",)}
     turn.update(schema="npr-turn/2",id=n["next_id"],player=player,review={"predecessor":n["cursor"]},read=list(opened))
     if first:
@@ -477,6 +555,7 @@ def inspect(root,cursor,player,candidate,opened=()):
     # Manual cues may contain GM-only facts; don't expose them directly.
     return json.dumps({"ok":bool(review["mechanical_ok"]),"errors":len(review.get("errors",[])),
                        "manual_review":len(review.get("review",[])),
+                       "feedback":review.get("errors",[])[:8],
                        "scene":turn["gm"] if review["mechanical_ok"] else ""},ensure_ascii=False)
 
 @contextlib.contextmanager
@@ -493,7 +572,10 @@ def local_storage(hot):
         hot._history,hot._head=hist,head
 
 def commit(root,cursor,player,candidate,opened=()):
-    root=Path(root)
+    with exclusive(root):
+        return _commit(Path(root),cursor,player,candidate,opened)
+
+def _commit(root,cursor,player,candidate,opened):
     info,code,state,n,t=current(root)
     require(n["cursor"]==cursor,"stale_candidate")
     turn,used=make_turn(n,player,candidate,info["local_turns"]==0,opened_list(state,n,opened))
@@ -531,22 +613,35 @@ def commit(root,cursor,player,candidate,opened=()):
     return status(root)
 
 def export_state(root, destination):
-    info,code,state,n,t=current(root)
-    destination=Path(destination)
-    require(not destination.exists(),"export_exists")
-    try:
-        with zipfile.ZipFile(destination,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as z:
-            z.writestr("metadata.json",json.dumps(dict(info,format="npr-mobile-original/1"),ensure_ascii=False))
-            total=0
-            for prefix,directory in (("state",state),("code",code)):
-                for path in sorted(directory.rglob("*")):
-                    require(not path.is_symlink(),"export_link")
-                    if not path.is_file() or "__pycache__" in path.parts or path.suffix==".pyc":
-                        continue
-                    total+=path.stat().st_size
-                    require(total<=2*MAX_TREE,"export_limit")
-                    z.write(path,prefix+"/"+path.relative_to(directory).as_posix())
-    except BaseException:
-        destination.unlink(missing_ok=True)
-        raise
-    return True
+    from mobile_storage import write_backup
+    with exclusive(root):
+        info, code, state, _, _ = current(root)
+        return write_backup(destination, dict(info, format="npr-mobile-original/2"), {"state": state, "code": code})
+
+
+def restore_state(root, source, trusted_zip, replace=False):
+    from mobile_storage import restore
+
+    def validate(code, state, meta):
+        verify_state(code, state, meta.get("cursor"))
+        return {"cursor": meta["cursor"]}
+
+    with exclusive(root):
+        restore(root, source, trusted_zip, replace, ("npr-mobile-original/1", "npr-mobile-original/2"), validate)
+        return status(root)
+
+
+def search(root, query):
+    require(isinstance(query,str) and 1 <= len(query.strip()) <= 500, "query_length")
+    _, code, state, n, _ = current(root)
+    rows = history_sources(code, state, n, query.strip(), contextual=False)
+    return json.dumps({"hits": [{"source": name, "text": text} for name, text in rows]}, ensure_ascii=False)
+
+
+def history(root):
+    _, _, state, n, _ = current(root)
+    session = re.match(r"s[0-9]+", n["cursor"])
+    require(session is not None, "cursor_or_blob")
+    paths = sorted((state/"archive/turns"/session.group()).glob("*.text.*.md"))
+    rows = [{"source": p.stem, "text": safe_text(p, 50000)} for p in paths[-12:]]
+    return json.dumps({"hits": rows}, ensure_ascii=False)

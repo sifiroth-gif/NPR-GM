@@ -120,9 +120,12 @@ class AdapterTests(unittest.TestCase):
             for name in m.E5_FILES:
                 (root/name).write_bytes(name.encode())
                 sums[name]=m.digest_file(root/name)
+            from unittest.mock import patch
+            spec = {name:(name,len(name),sha) for name,sha in sums.items()}
             m.atomic(root/"MODEL.json",{"repo":m.E5_REPO,"revision":m.E5_REVISION,"sha256":sums})
-            self.assertTrue(m.verified_model(root,full=True))
-            (root/"tokenizer.json").write_bytes(b"changed")
-            self.assertFalse(m.verified_model(root,full=True))
+            with patch.object(m, "E5_WEIGHTS", spec):
+                self.assertTrue(m.verified_model(root,full=True))
+                (root/"tokenizer.json").write_bytes(b"X" * len("tokenizer.json"))
+                self.assertFalse(m.verified_model(root,full=True))
 
 if __name__=="__main__":unittest.main()

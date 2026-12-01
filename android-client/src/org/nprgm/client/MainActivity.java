@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
  static final int PICK=91,EXPORT=92,RESTORE=93;
- static final int BG=0xff12171c,INK=0xffeceff1,GOLD=0xffd5b17b,MUTED=0xffa4b3bd;
+ static final int BG=0xff11161a,INK=0xfff0eee7,GOLD=0xffdfb777,MUTED=0xffaeb9bd;
  static final AtomicBoolean BUSY=new AtomicBoolean(false);
  final ExecutorService worker=Executors.newSingleThreadExecutor();
  final List<View> controls=new ArrayList<>();
@@ -38,9 +38,15 @@ public final class MainActivity extends Activity {
   modelRoot=new File(getNoBackupFilesDir(),"models");modelRoot.mkdirs();
   campaigns=new Campaign(new File(getNoBackupFilesDir(),"campaigns"),root);
   activeId=getPreferences(0).getString("campaign","");
-  page=getPreferences(0).getInt("page",0);
+  page=getIntent().getBooleanExtra("models",false)?1:0;
   loadModels();
   show(page);
+ }
+ @Override protected void onNewIntent(Intent intent){
+  super.onNewIntent(intent);setIntent(intent);show(intent.getBooleanExtra("models",false)?1:0);
+ }
+ @Override protected void onResume(){
+  super.onResume();if(page==0&&content!=null&&!BUSY.get())show(0);
  }
  int dp(int x){return (int)(x*getResources().getDisplayMetrics().density+.5f);}
  void loadModels(){
@@ -78,21 +84,44 @@ public final class MainActivity extends Activity {
  }
  void fail(Throwable e){String msg=safeError(e);done(()->{if(status!=null)status.setText("Операция не завершена: "+msg);toast("Операция не завершена: "+msg);});}
  void show(int target){
-  if(action!=null&&page==0)pendingAction=action.getText().toString();
+  if(action!=null&&page==3)pendingAction=action.getText().toString();
   page=Math.max(0,Math.min(3,target));getPreferences(0).edit().putInt("page",page).apply();
   action=null;status=null;progress=null;pauseButton=null;controls.clear();
   LinearLayout shell=new LinearLayout(this);shell.setOrientation(1);shell.setBackgroundColor(BG);int pad=dp(12);shell.setPadding(pad,pad,pad,pad);
   if(Build.VERSION.SDK_INT>=35)shell.setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(pad+in.left,pad+in.top,pad+in.right,pad+in.bottom);return i;});
   TextView head=new TextView(this);head.setText("NPR-GM");head.setTextSize(28);head.setTextColor(GOLD);shell.addView(head);
-  LinearLayout tabs=new LinearLayout(this);String[] names={"Игры","Модели","GitHub","Настройки"};
+  LinearLayout tabs=new LinearLayout(this);String[] names={"Кампании","Ведущие","Настройки"};
   for(int i=0;i<names.length;i++){final int index=i;Button b=new Button(this);b.setAllCaps(false);b.setText(names[i]);b.setTextSize(12);if(i==page)b.setTextColor(GOLD);b.setOnClickListener(v->show(index));tabs.addView(b,new LinearLayout.LayoutParams(0,-2,1));controls.add(b);}
   shell.addView(tabs);
   ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(1);scroll.addView(content);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(shell);
-  if(page==0)games();else if(page==1)modelPage();else if(page==2)githubPage();else settings();
+  if(page==0)games();else if(page==1)modelPage();else if(page==2)settings();else storiesPage();
   lock(BUSY.get());
  }
  void games(){
-  title("Кампании");caption("Автономная литературная игра. Локальные ветви не записываются в исходный NPR. Оригинальная механика, скрытые часы и обязательные события пока не исполняются автоматически.");
+  title("Кампании");
+  for(EngineChoice engine:EngineChoice.values()){
+   LinearLayout card=new LinearLayout(this);
+   card.setOrientation(LinearLayout.VERTICAL);
+   card.setPadding(dp(16),dp(15),dp(16),dp(12));
+   android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable();
+   surface.setColor(0xff1d262b);surface.setCornerRadius(dp(18));surface.setStroke(dp(1),0xff374247);
+   card.setBackground(surface);
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(10));content.addView(card,lp);
+   TextView heading=new TextView(this);heading.setText(engine.title);heading.setTextSize(23);heading.setTextColor(INK);
+   heading.setTypeface(android.graphics.Typeface.create("serif",android.graphics.Typeface.NORMAL));card.addView(heading);
+   TextView detail=new TextView(this);detail.setTextColor(MUTED);detail.setTextSize(14);
+   detail.setText(engine.installed(this)?"Сохранение на устройстве":(engine==EngineChoice.SHIKI?"Кампания NPR":"Кампания из закрытого GitHub"));card.addView(detail);
+   Button open=new Button(this);open.setAllCaps(false);open.setText(engine.installed(this)?"Продолжить":"Подключить кампанию");
+   open.setOnClickListener(v->openGame(engine));card.addView(open);controls.add(open);
+  }
+  caption(getPreferences(0).getString("name","").isEmpty()?"Ведущий ещё не выбран":"Ведущий · "+getPreferences(0).getString("name",""));
+  button("Другие локальные истории",()->show(3));
+ }
+ void openGame(EngineChoice engine){
+  Intent intent=new Intent(this,OriginalActivity.class);intent.putExtra("campaign",engine.name());startActivity(intent);
+ }
+ void storiesPage(){
+  title("Локальные истории");button("К кампаниям",()->show(0));
   List<JSONObject> all=campaigns.list();
   if(!all.isEmpty()){
    String[] names=new String[all.size()];int selected=0;
@@ -105,14 +134,12 @@ public final class MainActivity extends Activity {
      String key=all.get(pos).optString("id");
      if(!key.equals(activeId)&&!BUSY.get()){
       if(!draftGm.isEmpty()){toast("Сначала прими или отклони черновик");return;}
-      activate(key);pendingAction="";action=null;show(0);
+      activate(key);pendingAction="";action=null;show(3);
      }
     }
    });
   }else caption("Пока нет локальных кампаний.");
   button("Новая игра",()->createDialog(false));
-  button("Шики — оригинальный движок",()->{Intent i=new Intent(this,OriginalActivity.class);i.putExtra("model",selectedModel());i.putExtra("threads",threads());startActivity(i);});
-  button("Шики — свободная литературная ветвь",()->createDialog(true));
   button("Восстановить резервную копию",()->{
    if(!draftGm.isEmpty()){toast("Сначала прими или отклони черновик");return;}
    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,RESTORE);
@@ -130,7 +157,7 @@ public final class MainActivity extends Activity {
    if(!draftGm.isEmpty()&&draftId.equals(activeId)){
     title("Черновик хода");caption(draftPlayer);text(draftGm);
     button("Принять и сохранить ход",this::accept);
-    button("Отклонить черновик",()->{pendingAction=draftPlayer;clearDraft();show(0);});
+    button("Отклонить черновик",()->{pendingAction=draftPlayer;clearDraft();show(3);});
    }else{
     title("Твоя заявка");action=input("Что делает или говорит персонаж?",pendingAction,3);
     status=text("");button("Продолжить игру",()->generateTurn(activeId,action.getText().toString()));
@@ -146,7 +173,7 @@ public final class MainActivity extends Activity {
   EditText seed=new EditText(this);seed.setHint("Мир, персонаж, правила, начальная ситуация");seed.setMinLines(4);if(!shiki)l.addView(seed);
   new AlertDialog.Builder(this).setTitle(shiki?"Продолжить локально":"Новая кампания").setMessage(shiki?"Снимок и исходная история сохранятся. Новые ходы будут храниться только в этой литературной ветви.":"Опиши мир и героя. Ты можешь задать любые правила, но их соблюдение моделью не гарантировано.")
    .setView(l).setNegativeButton("Отмена",null).setPositiveButton("Создать",(d,w)->{
-    try{JSONObject c=campaigns.create(name.getText().toString().trim(),seed.getText().toString().trim(),shiki);activate(c.getString("id"));pendingAction="";action=null;show(0);}
+    try{JSONObject c=campaigns.create(name.getText().toString().trim(),seed.getText().toString().trim(),shiki);activate(c.getString("id"));pendingAction="";action=null;show(3);}
     catch(Exception e){toast("Кампания не создана: "+safeError(e));}
    }).show();
  }
@@ -173,7 +200,7 @@ public final class MainActivity extends Activity {
  }
  void clearDraft(){draftGm="";draftId="";draftPlayer="";draftSeq=-1;}
  void accept(){
-  try{campaigns.append(draftId,draftSeq,draftPlayer,draftGm);clearDraft();pendingAction="";action=null;show(0);}
+  try{campaigns.append(draftId,draftSeq,draftPlayer,draftGm);clearDraft();pendingAction="";action=null;show(3);}
   catch(Exception e){toast("Ход не сохранён: "+safeError(e));}
  }
  static String sanitizeReply(String s)throws IOException{
@@ -203,29 +230,13 @@ public final class MainActivity extends Activity {
    try{JSONObject c=campaigns.load(id);int n=c.getJSONArray("turns").length();
     String user=campaigns.context(c,player);
     String gm=generate(uri,Campaign.RULES,user);
-    done(()->{draftId=id;draftSeq=n;draftPlayer=player;draftGm=gm;action=null;pendingAction="";show(0);});
+    done(()->{draftId=id;draftSeq=n;draftPlayer=player;draftGm=gm;action=null;pendingAction="";show(3);});
    }catch(Throwable e){fail(e);}
   });
  }
- void githubPage(){
-  title("GitHub / NPR");caption("sifiroth-gif/NPR • main + game-state/shiki. Снимки хранятся в закрытой памяти устройства. Импорт только для чтения.");
-  try{JSONObject s=Snapshot.current(root);text("Импортирован курсор "+s.getString("cursor")+"\nАрхивных файлов: "+s.getInt("archive_files")+"; файлов ходов: "+s.getInt("turn_files"));}catch(Exception e){text("Снимок ещё не импортирован.");}
-  status=text("");button("Подключить GitHub / обновить снимок",this::auth);
-  caption("Обновление снимка не меняет уже созданные локальные ветви.");
- }
- void auth(){
-  EditText token=new EditText(this);token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("Fine-grained token: Contents read-only");
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("Доступ к NPR").setMessage("Для закрытого репозитория нужен токен только для чтения NPR. Не присылай его в чат. Токен не сохраняется. Для открытого репозитория оставь поле пустым.")
-   .setView(token).setNegativeButton("Отмена",null).setPositiveButton("Импорт",(a,w)->{String value=token.getText().toString().trim();token.setText("");sync(value);}).create();
-  d.show();if(d.getWindow()!=null)d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);
- }
- void sync(String token){
-  if(!begin())return;status.setText("Получение снимков GitHub…");
-  worker.execute(()->{try{Snapshot.sync(root,token);done(()->{show(2);toast("Снимки импортированы");});}catch(Exception e){fail(e);}});
- }
  void modelPage(){
-  title("Модели");caption("Локальный llama.cpp, ARM64 CPU. Модели скачиваются без платного API. Совместимость конкретного GGUF проверяется при запуске. Читай лицензию весов отдельно от лицензии репозитория.");
-  text("Выбрана: "+getPreferences(0).getString("name","нет"));
+  title("Ведущие");caption("Выбранный ведущий работает на телефоне. Модель памяти устанавливается отдельно в кампании.");
+  text("Выбран · "+getPreferences(0).getString("name","не выбран"));
   button("Найти на Hugging Face",()->searchDialog(false));button("Найти на GitHub",()->searchDialog(true));button("Импортировать GGUF с устройства",this::pick);
   String[] names=new String[entries.size()];for(int i=0;i<entries.size();i++){ModelCatalog.Entry e=entries.get(i);names[i]=e.label+(ModelCatalog.installed(modelRoot,e).exists()?" · на диске":ModelCatalog.partial(modelRoot,e).exists()?" · частично":"");}
   models=spinner(names);models.setSelection(Math.min(1,entries.size()-1));
@@ -297,7 +308,7 @@ public final class MainActivity extends Activity {
    worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("backup_open");campaigns.exportZip(key,out);done(()->toast("Резервная копия записана"));}catch(Exception e){fail(e);}});return;
   }
   if(request==RESTORE){if(!draftGm.isEmpty()||!begin())return;
-   worker.execute(()->{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("backup_open");String key=campaigns.importZip(in).getString("id");done(()->{activate(key);action=null;pendingAction="";show(0);toast("Кампания восстановлена отдельной копией");});}catch(Exception e){fail(e);}});return;
+   worker.execute(()->{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("backup_open");String key=campaigns.importZip(in).getString("id");done(()->{activate(key);action=null;pendingAction="";show(3);toast("Кампания восстановлена отдельной копией");});}catch(Exception e){fail(e);}});return;
   }
   if(request!=PICK)return;String name=null;
   try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}catch(Exception ignored){}
@@ -312,8 +323,7 @@ public final class MainActivity extends Activity {
   text("Максимум токенов ответа");int[] limits={256,384,512,768};Spinner l=spinner(new String[]{"256","384","512","768"});l.setSelection(limit()==256?0:limit()==384?1:limit()==768?3:2);
   text("Температура");float[] temps={0f,0.3f,0.7f,1f};Spinner s=spinner(new String[]{"0","0,3","0,7","1,0"});s.setSelection(temp()==0?0:temp()==0.3f?1:temp()==1?3:2);
   button("Сохранить настройки",()->{getPreferences(0).edit().putInt("window",windows[w.getSelectedItemPosition()]).putInt("threads",counts[t.getSelectedItemPosition()]).putInt("limit",limits[l.getSelectedItemPosition()]).putFloat("temperature",temps[s.getSelectedItemPosition()]).apply();toast("Настройки сохранены");});
-  title("Хранение");caption("Данные находятся в памяти приложения. Перед переустановкой экспортируй каждую кампанию. Весовые файлы не входят в резервную копию. Сборка подписана временным ключом.");
-  caption("NPR-GM 0.5 • локальный клиент. Без обязательного облака. Сетевые запросы только по твоей команде для импорта или каталога моделей.");
+  title("Хранение");caption("Резервная копия каждой кампании доступна в её меню. Ведущие и поисковая модель устанавливаются отдельно.");
  }
  @Override public void onDestroy(){gone=true;pause=true;worker.shutdown();super.onDestroy();}
 }

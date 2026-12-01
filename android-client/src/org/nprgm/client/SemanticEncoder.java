@@ -30,7 +30,8 @@ public final class SemanticEncoder {
             session.close();session=null;loadedPath="";throw new IllegalStateException("semantic_input_shape");
         }
     }
-    public static synchronized float[][] encode(String directory,String[] texts)throws Exception{
+    public static synchronized float[][] encode(String directory,String[] texts,int maxTokens)throws Exception{
+        if(maxTokens<2||maxTokens>512)throw new IllegalArgumentException("semantic_max_tokens");
         if(texts==null||texts.length<1||texts.length>96)throw new IllegalArgumentException("semantic_batch");
         open(directory);
         File tokenizer=new File(directory,"tokenizer.json");
@@ -44,6 +45,23 @@ public final class SemanticEncoder {
             int batch=(int)encoded[0],width=(int)encoded[1],count=batch*width;
             if(batch!=part.length||width<1||width>512||encoded.length!=2+2*count)throw new IllegalStateException("semantic_shape");
             long[] ids=Arrays.copyOfRange(encoded,2,2+count),mask=Arrays.copyOfRange(encoded,2+count,2+2*count);
+            if (width > maxTokens) {
+                long[] shortIds = new long[batch * maxTokens];
+                long[] shortMask = new long[shortIds.length];
+                for (int row = 0; row < batch; row++) {
+                    int offset = row * width;
+                    int cut = row * maxTokens;
+                    System.arraycopy(ids, offset, shortIds, cut, maxTokens);
+                    System.arraycopy(mask, offset, shortMask, cut, maxTokens);
+                    int last = width - 1;
+                    while (last > 0 && mask[offset + last] == 0) last--;
+                    if (last >= maxTokens) shortIds[cut + maxTokens - 1] = ids[offset + last];
+                }
+                ids = shortIds;
+                mask = shortMask;
+                width = maxTokens;
+                count = batch * width;
+            }
             long[] shape={batch,width};
             try(OnnxTensor tokens=OnnxTensor.createTensor(ENV,LongBuffer.wrap(ids),shape);
                 OnnxTensor attention=OnnxTensor.createTensor(ENV,LongBuffer.wrap(mask),shape);

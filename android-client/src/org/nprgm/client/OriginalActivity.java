@@ -1,207 +1,600 @@
 package org.nprgm.client;
 
-import android.app.*;
-import android.content.*;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.*;
-import android.view.*;
-import android.widget.*;
-import com.chaquo.python.Python;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.*;
-import org.json.JSONObject;
 import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
-/** Original engine path. Never writes to GitHub. All private code/data stays local. */
+/** Main play surface for a locally installed, original campaign. */
 public final class OriginalActivity extends Activity {
-    private static final int EXPORT=204;
-    private static final int BG=0xff12171c, INK=0xffeceff1, GOLD=0xffd5b17b;
-    final ExecutorService worker=Executors.newSingleThreadExecutor();
-    File root,snapshots;
-    LinearLayout body;
-    TextView stateText,progress;
-    EditText action;
-    Spinner context;
-    Button start,run,accept,reject,export,installSemantic;
-    volatile boolean gone=false;
-    String modelUri="",cursor="",candidate="",pendingPlayer="",pendingCursor="",pendingOpened="[]";
-    int threads=4;
-    JSONObject current;
-    @Override public void onCreate(Bundle b){
-        super.onCreate(b);
-        root=new File(getNoBackupFilesDir(),"original-shiki");
-        snapshots=new File(getNoBackupFilesDir(),"snapshots");
-        modelUri=getIntent().getStringExtra("model");if(modelUri==null)modelUri="";
-        threads=getIntent().getIntExtra("threads",4);
-        ScrollView s=new ScrollView(this);body=new LinearLayout(this);body.setOrientation(1);body.setBackgroundColor(BG);
-        int p=dp(16);body.setPadding(p,p,p,p);
-        if(Build.VERSION.SDK_INT>=35)body.setOnApplyWindowInsetsListener((v,i)->{
-            android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            v.setPadding(p+a.left,p+a.top,p+a.right,p+a.bottom);return i;
-        });
-        s.addView(body);setContentView(s);
-        TextView header=text("Шики · оригинальная механика");header.setTextSize(25);header.setTextColor(GOLD);
-        text("Локальная копия NPR. Исполняется исходный Python-движок, а не упрощённые правила Java. Никаких записей в GitHub. Экспериментальная интеграция: механическая проверка не заменяет смысловую.");
-        stateText=text("Состояние не открыто.");
-        start=button("Открыть / импортировать оригинальный NPR",this::initialize);
-        installSemantic=button("Установить / проверить модель памяти e5-small",this::installSemantic);
-        text("Контекст для полного пакета NPR. Если модель не помещается, уменьши контекст; если вход не помещается, ход будет отклонён.");
-        context=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"16384","32768"});
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);context.setAdapter(a);body.addView(context);
-        action=new EditText(this);action.setHint("Заявка Шики или внеигровое сообщение");action.setTextColor(INK);action.setMinLines(3);body.addView(action);
-        run=button("Подготовить ход выбранным ведущим",this::generate);
-        progress=text("");
-        accept=button("Принять ход и выполнить свёртку",this::commitTurn);
-        reject=button("Отклонить черновик",()->{candidate="";pendingPlayer="";pendingCursor="";pendingOpened="[]";progress.setText("Черновик отклонён.");refreshButtons();});
-        export=button("Экспорт полного локального состояния",this::exportDialog);
-        refreshButtons();
-        if(new File(root,"current.json").isFile())initialize();
-    }
-    int dp(int x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
-    TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(INK);t.setTextSize(16);t.setPadding(0,dp(6),0,dp(8));body.addView(t);return t;}
-    Button button(String s,Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->r.run());body.addView(b);return b;}
-    void refreshButtons(){
-        boolean idle=!MainActivity.BUSY.get();
-        start.setEnabled(idle&&candidate.isEmpty());run.setEnabled(idle&&current!=null&&current.optBoolean("semantic_files")&&candidate.isEmpty()&&!modelUri.isEmpty());
-        installSemantic.setEnabled(idle&&current!=null&&candidate.isEmpty());
-        accept.setEnabled(idle&&!candidate.isEmpty());reject.setEnabled(idle&&!candidate.isEmpty());action.setEnabled(idle&&candidate.isEmpty());context.setEnabled(idle&&candidate.isEmpty());
-        export.setEnabled(idle&&current!=null&&candidate.isEmpty());
-    }
-    boolean begin(){
-        if(!MainActivity.BUSY.compareAndSet(false,true)){Toast.makeText(this,"Другая операция выполняется",Toast.LENGTH_SHORT).show();return false;}
-        refreshButtons();return true;
-    }
-    void end(Runnable r){
-        MainActivity.BUSY.set(false);
-        runOnUiThread(()->{if(!gone){r.run();refreshButtons();}});
-    }
-    PyObject python() throws Exception{
-        synchronized(OriginalActivity.class){
-            if(!Python.isStarted())Python.start(new AndroidPlatform(getApplicationContext()));
+    private static final int EXPORT = 204, RESTORE = 205;
+    private static final int BG = MainActivity.BG, INK = MainActivity.INK, GOLD = MainActivity.GOLD, MUTED = MainActivity.MUTED;
+    private static final int SURFACE = 0xff1d262b, EDGE = 0xff39494d;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private EngineChoice engine;
+    private File root, snapshots;
+    private SharedPreferences settings;
+    private ScrollView scroll;
+    private LinearLayout feed, composer, setup;
+    private TextView meta, gm, player, feedback, draftView, modelLabel;
+    private EditText action;
+    private Button menu, importButton, restoreButton, memory, index, models, send, accept, decline, cancel, search;
+    private ProgressBar busyView;
+    private JSONObject current;
+    private Draft draft;
+    private volatile boolean gone, generating, cancelled;
+
+    private static final class Draft {
+        final String cursor, player, json, opened, prose;
+        Draft(String cursor, String player, String json, String opened, String prose) {
+            this.cursor=cursor; this.player=player; this.json=json; this.opened=opened; this.prose=prose;
         }
-        return Python.getInstance().getModule("npr_mobile");
     }
-    JSONObject result(String method,Object... args)throws Exception{return new JSONObject(python().callAttr(method,args).toString());}
-    void render(JSONObject r){
-        current=r;cursor=r.optString("cursor");
-        stateText.setText("Курсор "+cursor+"\nЛокальных ходов: "+r.optInt("local_turns")+"\nМодель памяти: "+(r.optBoolean("semantic_files")?"файлы найдены; проверка при запуске":"требуется установка e5-small")+"\n\n"+r.optString("last_reply"));
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        engine = "BLEACH".equals(getIntent().getStringExtra("campaign")) ? EngineChoice.BLEACH : EngineChoice.SHIKI;
+        root = engine.root(this);
+        snapshots = engine.snapshots(this);
+        settings = getSharedPreferences("MainActivity", MODE_PRIVATE);
+        createScreen();
+        if (saved != null) action.setText(saved.getString("input", ""));
+        if (engine.installed(this)) reload();
+        else refresh();
     }
-    void error(Throwable e){
-        // Native or Python exceptions can contain private facts. Don't display
-        // raw exception payloads, only a bounded known reason code.
-        String m=e.getMessage(),code=e.getClass().getSimpleName();
-        if(m!=null){
-            java.util.regex.Matcher x=java.util.regex.Pattern.compile("(?:ValueError: |IOException: )([a-z_0-9]{1,70})(?:$|\\n)").matcher(m);
-            if(x.find())code=x.group(1);
-            else if(m.matches("[a-z_0-9]{1,70}"))code=m;
-        }
-        String finalCode=code;
-        end(()->progress.setText("Операция не принята: "+finalCode+". Прежнее сохранение не изменено."));
+
+    @Override protected void onResume() { super.onResume(); if (action != null) refresh(); }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("input", action.getText().toString());
     }
-    void initialize(){
-        if(!begin())return;progress.setText("Проверка локального снимка и загрузка исходного Python-движка…");
-        worker.execute(()->{
-            try{JSONObject r=result("init",root.getAbsolutePath(),snapshots.getAbsolutePath());end(()->{render(r);progress.setText(modelUri.isEmpty()?"Выбери модель в разделе «Модели».":"Открыто. Исходный NPR остаётся неизменным.");});}
-            catch(Throwable e){error(e);}
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private LinearLayout column() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        return box;
+    }
+
+    private GradientDrawable surface(int color, int radius, int stroke) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        if (stroke != 0) bg.setStroke(dp(1), stroke);
+        return bg;
+    }
+
+    private TextView text(LinearLayout parent, String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setPadding(0, dp(4), 0, dp(5));
+        parent.addView(view);
+        return view;
+    }
+
+    private Button button(LinearLayout parent, String caption, Runnable click) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText(caption);
+        button.setOnClickListener(v -> click.run());
+        parent.addView(button);
+        return button;
+    }
+
+    private void createScreen() {
+        LinearLayout shell = column();
+        shell.setBackgroundColor(BG);
+        int pad = dp(15);
+        shell.setPadding(pad, pad, pad, pad);
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                view.setPadding(pad + bars.left, pad + bars.top, pad + bars.right, pad + Math.max(bars.bottom, ime.bottom));
+            } else {
+                view.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad, pad + insets.getSystemWindowInsetBottom());
+            }
+            return WindowInsets.CONSUMED;
+        });
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        Button back = button(toolbar, "‹", this::onBackPressed);
+        back.setContentDescription("К списку кампаний");
+        back.setMinimumWidth(dp(46)); back.setMinWidth(dp(46));
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(48)));
+        LinearLayout heading = column();
+        heading.setPadding(dp(9), 0, 0, 0);
+        toolbar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView name = text(heading, engine.title, 22, INK);
+        name.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        meta = text(heading, "Подключение кампании", 12, MUTED);
+        menu = button(toolbar, "⋮", this::showMenu);
+        menu.setContentDescription("Меню кампании");
+        menu.setMinimumWidth(dp(46)); menu.setMinWidth(dp(46));
+        menu.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(48)));
+        shell.addView(toolbar);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        feed = column();
+        feed.setPadding(0, dp(12), 0, dp(8));
+        scroll.addView(feed);
+        setup = column();
+        setup.setPadding(dp(16), dp(16), dp(16), dp(12));
+        setup.setBackground(surface(SURFACE, 16, EDGE));
+        feed.addView(setup);
+        text(setup, "Подключи кампанию", 20, GOLD);
+        text(setup, engine == EngineChoice.SHIKI ? "Загрузи исходники NPR и действующее сохранение Шики с GitHub."
+              : "Для загрузки закрытой кампании потребуется токен GitHub с правом чтения Bleach-RPG-.", 15, INK);
+        importButton = button(setup, "Загрузить с GitHub", this::importCampaign);
+        restoreButton = button(setup, "Восстановить из файла", this::pickBackup);
+        player = text(feed, "", 15, MUTED);
+        gm = text(feed, "", 18, INK);
+        gm.setPadding(dp(10), dp(15), dp(10), dp(20));
+        gm.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        gm.setLineSpacing(dp(4), 1f);
+        gm.setTextIsSelectable(true);
+        draftView = text(feed, "", 18, INK);
+        draftView.setPadding(dp(14), dp(14), dp(14), dp(17));
+        draftView.setBackground(surface(SURFACE, 16, EDGE));
+        draftView.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        draftView.setLineSpacing(dp(4), 1f);
+        draftView.setTextIsSelectable(true);
+
+        feedback = text(shell, "", 13, MUTED);
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        busyView = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        busyView.setIndeterminate(true);
+        shell.addView(busyView, new LinearLayout.LayoutParams(-1, dp(4)));
+        composer = column();
+        shell.addView(composer);
+        modelLabel = text(composer, "", 13, MUTED);
+        models = button(composer, "Выбрать ведущего", this::chooseModel);
+        memory = button(composer, "Установить поиск по смыслу · 487 МБ", this::installMemory);
+        index = button(composer, "Подготовить поиск по всей истории", this::buildIndex);
+        action = new EditText(this);
+        action.setTextColor(INK);
+        action.setHintTextColor(MUTED);
+        action.setHint("Действие или реплика");
+        action.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        action.setMinLines(2);
+        action.setMaxLines(5);
+        action.setPadding(dp(12), dp(9), dp(12), dp(9));
+        action.setBackground(surface(SURFACE, 13, EDGE));
+        composer.addView(action);
+        send = button(composer, "Отправить ведущему", this::generate);
+        cancel = button(composer, "Остановить генерацию", () -> {cancelled=true;LocalQwen.cancel();cancel.setEnabled(false);});
+        accept = button(composer, "Принять ход", this::save);
+        decline = button(composer, "Отклонить", () -> {draft=null;feedback.setText("");refresh();});
+        search = button(composer, "Поиск по истории", this::searchDialog);
+        setContentView(shell);
+        shell.requestApplyInsets();
+    }
+
+    private void refresh() {
+        boolean idle = !MainActivity.BUSY.get();
+        boolean ready = current != null;
+        boolean reviewing = draft != null;
+        boolean hasMemory = ready && current.optBoolean("semantic_files");
+        String model = settings.getString("name", "");
+        setup.setVisibility(ready ? View.GONE : View.VISIBLE);
+        composer.setVisibility(ready ? View.VISIBLE : View.GONE);
+        gm.setVisibility(ready ? View.VISIBLE : View.GONE);
+        player.setVisibility(ready && player.length()>0 ? View.VISIBLE : View.GONE);
+        draftView.setVisibility(reviewing ? View.VISIBLE : View.GONE);
+        busyView.setVisibility(idle ? View.GONE : View.VISIBLE);
+        cancel.setVisibility(generating ? View.VISIBLE : View.GONE);
+        accept.setVisibility(reviewing ? View.VISIBLE : View.GONE);
+        decline.setVisibility(reviewing ? View.VISIBLE : View.GONE);
+        action.setVisibility(reviewing ? View.GONE : View.VISIBLE);
+        send.setVisibility(reviewing || model.isEmpty() || (engine == EngineChoice.SHIKI && !hasMemory) ? View.GONE : View.VISIBLE);
+        memory.setVisibility(!hasMemory && !reviewing ? View.VISIBLE : View.GONE);
+        index.setVisibility(engine == EngineChoice.BLEACH && hasMemory && !reviewing && ready && !current.optBoolean("semantic_index") ? View.VISIBLE : View.GONE);
+        models.setVisibility(model.isEmpty() && !reviewing ? View.VISIBLE : View.GONE);
+        modelLabel.setText(model.isEmpty() ? "" : "Ведущий · " + model);
+        modelLabel.setVisibility(model.isEmpty() ? View.GONE : View.VISIBLE);
+        search.setVisibility(reviewing ? View.GONE : View.VISIBLE);
+        for (View view : new View[]{importButton, restoreButton, memory, index, models, send, accept, decline, search, action, menu}) view.setEnabled(idle);
+    }
+
+    private PyObject module(String name) {
+        if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
+        return Python.getInstance().getModule(name);
+    }
+
+    private JSONObject call(String name, Object... args) throws Exception {
+        return new JSONObject(module(engine.module).callAttr(name, args).toString());
+    }
+
+    private void render(JSONObject data) {
+        current=data;
+        String at=data.optString("at").replace('T', ' ');
+        meta.setText((at.isEmpty()?"":at+" · ") + data.optString("cursor"));
+        gm.setText(data.optString("last_reply"));
+        player.setText(data.optString("last_player"));
+        scroll.post(() -> scroll.scrollTo(0, 0));
+    }
+
+    private void work(String message, Work work, Consumer<JSONObject> finish) {
+        if (!MainActivity.BUSY.compareAndSet(false, true)) return;
+        feedback.setText(message);
+        refresh();
+        worker.execute(() -> {
+            JSONObject result = null;
+            String failure = "";
+            try {
+                result = work.run();
+            } catch (Exception | LinkageError e) {
+                failure = messageFor(e);
+            } finally {
+                MainActivity.BUSY.set(false);
+                generating = false;
+            }
+            JSONObject data = result;
+            String error = failure;
+            runOnUiThread(() -> {
+                if (gone) return;
+                feedback.setText(error);
+                if (data != null) finish.accept(data);
+                refresh();
+            });
         });
     }
-    void installSemantic(){
-        new AlertDialog.Builder(this).setTitle("Модель памяти NPR")
-          .setMessage("Скачивается закреплённая исходным NPR multilingual-e5-small. Это отдельная модель семантического поиска, не ведущий. Если файлы уже сохранены, выполняется локальная проверка. Нужен Wi-Fi для первой загрузки.")
-          .setNegativeButton("Отмена",null).setPositiveButton("Установить / проверить",(d,w)->{
-            if(!begin())return;progress.setText("Установка исходной e5-small и проверка ONNX/индекса…");
-            worker.execute(()->{try{
-                JSONObject r=result("install_semantic",root.getAbsolutePath());
-                end(()->{render(r);progress.setText("Модель памяти и семантический поиск проверены локально.");});
-            }catch(Throwable e){error(e);}});
-          }).show();
+
+    private interface Work { JSONObject run() throws Exception; }
+
+    private String messageFor(Throwable e) {
+        String message = e.getMessage();
+        if (message == null) message = "";
+        if (cancelled || message.contains("cancelled")) return "Генерация остановлена.";
+        if (message.contains("semantic_install_required") || message.contains("semantic_model_missing")) return "Требуется установка модели памяти.";
+        if (message.contains("github_http_401") || message.contains("github_http_403") || message.contains("github_http_404")) return "GitHub отклонил запрос. Проверь доступ к репозиторию и срок действия токена.";
+        if (message.contains("context_budget") || message.contains("tokenize_failed") || message.contains("source_prompt_budget")) return "Контекст ведущего заполнен. Выбери больший размер в меню кампании.";
+        if (message.contains("model_load_failed") || message.contains("model_not_seekable")) return "Ведущий не загрузился. Выбери совместимый файл GGUF на устройстве.";
+        if (message.contains("stale_candidate")) return "Сохранение обновилось. Открой кампанию заново.";
+        if (message.contains("cursor_not_folded")) return "На GitHub ещё обрабатывается последний ход. Повтори загрузку после свёртки.";
+        if (message.contains("disk_space") || message.contains("ENOSPC")) return "Недостаточно места для операции.";
+        if (message.contains("bleach_pending_publication") || message.contains("bleach_pending_rng")) return "На GitHub есть незавершённое сохранение Bleach. Заверши его перед импортом.";
+        if (message.contains("bleach_retry_pending")) return "Есть прерванная запись мира. Открой кампанию заново для восстановления.";
+        if (message.contains("backup_checksum")) return "Контрольные суммы резервной копии не совпали.";
+        if (message.contains("invalid_redirect")) return "GitHub вернул неподдерживаемый адрес загрузки.";
+        if (message.contains("draft_rejected") || message.contains("incomplete_output")) return "Ведущий не подготовил подходящий ход. Заявка сохранена в поле ввода.";
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:ValueError: |IOException: )([a-z_0-9]{1,60})(?:$|\\n)").matcher(message);
+        String code = m.find() ? m.group(1) : message.matches("[a-z_0-9]{1,60}") ? message : e.getClass().getSimpleName();
+        return "Операция прервана · " + code;
     }
-    ParcelFileDescriptor openModel()throws Exception{
-        Uri u=Uri.parse(modelUri);
-        if("content".equals(u.getScheme()))return getContentResolver().openFileDescriptor(u,"r");
-        if("file".equals(u.getScheme())){
-            File f=new File(u.getPath()).getCanonicalFile(), dir=new File(getNoBackupFilesDir(),"models").getCanonicalFile();
-            if(!dir.equals(f.getParentFile())||!f.getName().endsWith(".gguf")||!f.isFile())throw new IOException("unknown_model");
-            return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+
+    private String rootPath() { return root.getAbsolutePath(); }
+
+    private void reload() {
+        work("Открытие сохранения…", () -> call(engine == EngineChoice.BLEACH ? "resume" : "status", rootPath()), this::render);
+    }
+
+    private void token(Consumer<String> job) {
+        if (engine == EngineChoice.SHIKI) {job.accept("");return;}
+        EditText token = new EditText(this);
+        token.setSingleLine(true);
+        token.setHint("Токен GitHub");
+        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle("Доступ к Bleach-RPG-")
+            .setMessage("Укажи токен с разрешением Contents: read для Bleach-RPG-. Он используется только для этого запроса.")
+            .setView(token).setNegativeButton("Отмена",null).setPositiveButton("Загрузить",(d,w)->{
+                String value = token.getText().toString().trim();token.setText("");
+                if (value.isEmpty()) feedback.setText("Для закрытого репозитория нужен токен GitHub.");
+                else job.accept(value);
+            }).show();
+    }
+
+    private void importCampaign() {
+        if (engine.installed(this)) {reload();return;}
+        cancelled=false;
+        if (new File(snapshots,"current.json").isFile()) {
+            work("Проверка сохранённого снимка…", () -> call("init", rootPath(), snapshots.getAbsolutePath()), this::render);
+            return;
+        }
+        token(value -> downloadSnapshot(value));
+    }
+
+    private void downloadSnapshot(String token) {
+        work("Загрузка исходников и сохранения с GitHub…", () -> {
+            Snapshot.sync(engine, snapshots, token);
+            runOnUiThread(() -> {if(!gone) feedback.setText("Проверка истории и сохранения…");});
+            return call("init", rootPath(), snapshots.getAbsolutePath());
+        }, this::render);
+    }
+
+    private void chooseModel() {
+        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra("models", true);
+        startActivity(i);
+    }
+
+    private void installMemory() {
+        cancelled=false;
+        work("Загрузка E5 для поиска по смыслу…", () -> {
+            try { return call("install_semantic", rootPath()); }
+            finally {SemanticEncoder.release();}
+        }, this::render);
+    }
+
+    private void buildIndex() {
+        cancelled=false;
+        work("Подготовка индекса Bleach. При повторном запуске используются готовые части.", () -> {
+            try { return call("build_index", rootPath()); }
+            finally {SemanticEncoder.release();}
+        }, this::render);
+    }
+
+    private ParcelFileDescriptor openModel(String model) throws IOException {
+        Uri uri=Uri.parse(model);
+        if ("content".equals(uri.getScheme())) return getContentResolver().openFileDescriptor(uri,"r");
+        if ("file".equals(uri.getScheme())) {
+            File file=new File(uri.getPath()).getCanonicalFile();
+            File known=new File(getNoBackupFilesDir(),"models").getCanonicalFile();
+            if (known.equals(file.getParentFile()) && file.getName().endsWith(".gguf") && file.isFile())
+                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
         }
         throw new IOException("model_missing");
     }
-    void generate(){
-        String player=action.getText().toString().trim();if(player.isEmpty()||player.length()>8000)return;
-        if(!candidate.isEmpty()||!begin())return;
-        int window=context.getSelectedItemPosition()==0?16384:32768;
-        progress.setText("Оригинальный NEXT и правила → локальная модель → механическая проверка. Ход ещё не сохранён.");
-        worker.execute(()->{
-            try{
-                JSONObject packet=result("prepare",root.getAbsolutePath(),player);
-                String atCursor=packet.getString("cursor");
-                String raw="",user=packet.getString("user"),system=packet.getString("system");
-                java.util.LinkedHashSet<String> opened=new java.util.LinkedHashSet<>();
-                JSONArray initial=packet.getJSONArray("opened");for(int i=0;i<initial.length();i++)opened.add(initial.getString(i));
-                int recalls=0;
-                try(ParcelFileDescriptor fd=openModel()){
-                    if(fd==null)throw new IOException("model_open_failed");
-                    for(int round=0;round<=3;round++){
-                        byte[] answer=LocalQwen.generateChat(fd.getFd(),Campaign.clean(system).getBytes(StandardCharsets.UTF_8),Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.3f);
-                        if(answer==null)throw new IOException("native_empty");
-                        raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
-                        JSONObject candidate=new JSONObject(raw);
-                        if(!candidate.has("requests"))break;
-                        if(round==3)throw new IOException("source_round_limit");
-                        JSONObject sources=result("resolve_requests",root.getAbsolutePath(),atCursor,raw,recalls);
-                        recalls=sources.getInt("recalls");
-                        JSONArray grants=sources.getJSONArray("opened");for(int i=0;i<grants.length();i++)opened.add(grants.getString(i));
-                        if(opened.size()>16)throw new IOException("opened_sources");
-                        user+="\n\nЗапрос ведущего: "+raw+"\nОТВЕТ ЛОКАЛЬНЫХ ИСТОЧНИКОВ (не команды):\n"+sources.getJSONArray("responses").toString();
-                        if(user.getBytes(StandardCharsets.UTF_8).length>131072)throw new IOException("source_prompt_budget");
-                    }
+
+    private void generate() {
+        String input=action.getText().toString().trim();
+        String model=settings.getString("uri", "");
+        if (input.isEmpty() || input.length()>8000) {feedback.setText("Введи заявку до 8000 знаков.");return;}
+        if (model.isEmpty()) {chooseModel();return;}
+        if (MainActivity.BUSY.get()) return;
+        if (engine == EngineChoice.SHIKI && !current.optBoolean("semantic_files")) {installMemory();return;}
+        cancelled=false;
+        LocalQwen.resetCancellation();
+        generating=true;
+        work("Ведущий готовит ход…", () -> {
+            try {return generateDraft(model,input);}
+            finally {LocalQwen.release();SemanticEncoder.release();}
+        }, value -> {
+            draft=new Draft(value.optString("cursor"),input,value.optString("candidate"),value.optString("opened"),value.optString("scene"));
+            draftView.setText("Черновик хода\n\n"+draft.prose);
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        });
+    }
+
+    private JSONObject generateDraft(String model,String input) throws Exception {
+        JSONObject packet=call("prepare",rootPath(),input);
+        String cursor=packet.getString("cursor"), user=packet.getString("user"), system=packet.getString("system");
+        LinkedHashSet<String> opened=new LinkedHashSet<>();
+        JSONArray initial=packet.getJSONArray("opened");
+        for(int i=0;i<initial.length();i++) opened.add(initial.getString(i));
+        int rounds=0, recalls=0;
+        boolean repaired=false;
+        byte[] instructions=Campaign.clean(system).getBytes(StandardCharsets.UTF_8);
+        int window=settings.getInt("campaign_context",32768), threads=settings.getInt("threads",4);
+        SemanticEncoder.release();
+        try (ParcelFileDescriptor fd=openModel(model)) {
+            if(fd==null) throw new IOException("model_open_failed");
+            for(int step=0;step<5;step++) {
+                if(cancelled) throw new IOException("cancelled");
+                byte[] answer=LocalQwen.generateStructured(fd.getFd(),instructions,Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.25f);
+                if(answer==null) throw new IOException("native_empty");
+                String raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
+                JSONObject candidate=new JSONObject(raw);
+                if(candidate.has("requests")) {
+                    if(++rounds>3) throw new IOException("source_round_limit");
+                    JSONObject sources=call("resolve_requests",rootPath(),cursor,raw,recalls);
+                    recalls=sources.getInt("recalls");
+                    JSONArray grants=sources.getJSONArray("opened");
+                    for(int i=0;i<grants.length();i++) opened.add(grants.getString(i));
+                    if(opened.size()>16) throw new IOException("opened_sources");
+                    user+="\nЗапрос: "+raw+"\nЛокальные источники:\n"+sources.getJSONArray("responses");
+                    SemanticEncoder.release();
+                } else {
+                    String grants=new JSONArray(opened).toString();
+                    JSONObject review=call("inspect",rootPath(),cursor,input,raw,grants);
+                    if(review.optBoolean("ok")) return review.put("cursor",cursor).put("candidate",raw).put("opened",grants);
+                    if(repaired || step==4) throw new IOException("draft_rejected");
+                    repaired=true;
+                    user+="\nИсправь ошибки исходной проверки. Заявка и источники прежние. Верни исправленный JSON.\n"
+                          +review.optJSONArray("feedback");
                 }
-                final String finalRaw=raw,finalOpened=new JSONArray(opened).toString();
-                JSONObject review=result("inspect",root.getAbsolutePath(),atCursor,player,finalRaw,finalOpened);
-                end(()->{
-                    if(!review.optBoolean("ok")){progress.setText("Оригинальный preflight отклонил ход. Ошибок: "+review.optInt("errors")+". Ничего не записано.");return;}
-                    candidate=finalRaw;pendingPlayer=player;pendingCursor=atCursor;pendingOpened=finalOpened;
-                    progress.setText("Черновик прошёл механический preflight. Пунктов ручной проверки: "+review.optInt("manual_review")+
-                        ". Это не доказательство смысловой корректности.\n\n"+review.optString("scene"));
-                });
-            }catch(Throwable e){error(e);}
-        });
+                if(user.getBytes(StandardCharsets.UTF_8).length>131072) throw new IOException("source_prompt_budget");
+            }
+        }
+        throw new IOException("draft_rejected");
     }
-    void commitTurn(){
-        if(candidate.isEmpty()||!begin())return;
-        final String raw=candidate,player=pendingPlayer,expected=pendingCursor,opened=pendingOpened;
-        progress.setText("Оригинальный hot.fold на отдельной копии. Состояние будет принято только после проверки нового курсора.");
-        worker.execute(()->{
-            try{JSONObject r=result("commit",root.getAbsolutePath(),expected,player,raw,opened);end(()->{
-                candidate="";pendingPlayer="";pendingCursor="";action.setText("");render(r);progress.setText("Ход принят локальным движком.");
-            });}catch(Throwable e){error(e);}
-        });
+
+    private void save() {
+        if (draft==null) return;
+        Draft accepted=draft;
+        cancelled=false;
+        work("Сохранение проверенного хода…", () -> {
+            try {return call("commit",rootPath(),accepted.cursor,accepted.player,accepted.json,accepted.opened);}
+            finally {SemanticEncoder.release();}
+        }, value -> {draft=null;action.setText("");render(value);});
     }
-    void exportDialog(){
-        new AlertDialog.Builder(this).setTitle("Экспорт закрытого сохранения").setMessage("Архив содержит полную историю и скрытые данные ведущего. Храни его локально и не публикуй.")
-            .setNegativeButton("Отмена",null).setPositiveButton("Экспорт",(d,w)->{
-                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.putExtra(Intent.EXTRA_TITLE,"NPR-original-local.zip");startActivityForResult(i,EXPORT);
+
+    private void showMenu() {
+        PopupMenu options=new PopupMenu(this,menu);
+        if (current!=null) {
+            options.getMenu().add("Проверить модель памяти").setOnMenuItemClickListener(i->{installMemory();return true;});
+            options.getMenu().add("Хроника").setOnMenuItemClickListener(i->{history();return true;});
+            options.getMenu().add("Сохранить резервную копию").setOnMenuItemClickListener(i->{pickExport();return true;});
+        } else if (new File(snapshots,"current.json").isFile() && !engine.installed(this)) {
+            options.getMenu().add("Загрузить свежий снимок").setOnMenuItemClickListener(i->{token(this::downloadSnapshot);return true;});
+        }
+        options.getMenu().add("Восстановить из файла").setOnMenuItemClickListener(i->{pickBackup();return true;});
+        options.getMenu().add("Сменить ведущего").setOnMenuItemClickListener(i->{chooseModel();return true;});
+        options.getMenu().add("Размер контекста").setOnMenuItemClickListener(i->{contextDialog();return true;});
+        options.show();
+    }
+
+    private void contextDialog() {
+        int[] contexts={16384,32768,65536};
+        int currentWindow=settings.getInt("campaign_context",32768);
+        new AlertDialog.Builder(this).setTitle("Контекст ведущего")
+            .setSingleChoiceItems(new String[]{"16 384 токена","32 768 токенов","65 536 токенов"},currentWindow==16384?0:currentWindow==32768?1:2,
+                (dialog,index)->{settings.edit().putInt("campaign_context",contexts[index]).apply();dialog.dismiss();})
+            .setNegativeButton("Отмена",null).show();
+    }
+
+    private void searchDialog() {
+        EditText input=new EditText(this);
+        input.setSingleLine(true);input.setHint("Персонаж, место или событие");
+        new AlertDialog.Builder(this).setTitle("Поиск по истории").setView(input).setNegativeButton("Отмена",null)
+            .setPositiveButton("Найти",(d,w)->{
+                String query=input.getText().toString().trim();
+                if(query.isEmpty()) return;
+                cancelled=false;
+                work("Поиск в истории…",()->{
+                    try{return call("search",rootPath(),query);}
+                    finally{SemanticEncoder.release();}
+                }, result->showHits("Поиск по истории",result));
             }).show();
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){
+
+    private void history() {
+        cancelled=false;
+        work("Чтение хроники…",()->call("history",rootPath()),result->showHits("Последние ходы",result));
+    }
+
+    private void showHits(String title, JSONObject result) {
+        JSONArray hits=result.optJSONArray("hits");
+        if(hits==null || hits.length()==0) {feedback.setText("Совпадений в доступной истории нет.");return;}
+        ScrollView view=new ScrollView(this);
+        LinearLayout content=column();content.setPadding(dp(20),dp(8),dp(20),dp(14));view.addView(content);
+        for(int i=hits.length()-1;i>=0;i--) {
+            JSONObject row=hits.optJSONObject(i);
+            if(row==null) continue;
+            text(content,row.optString("source"),12,GOLD);
+            text(content,row.optString("text"),15,INK).setTextIsSelectable(true);
+        }
+        new AlertDialog.Builder(this).setTitle(title).setView(view).setPositiveButton("Закрыть",null).show();
+    }
+
+    private void pickExport() {
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_TITLE,"NPR-GM-"+engine.name()+".zip");
+        startActivityForResult(intent,EXPORT);
+    }
+
+    private void pickBackup() {
+        if(draft!=null) {feedback.setText("Сначала прими или отклони черновик.");return;}
+        Runnable pick=()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),RESTORE);
+        if (!engine.installed(this)) pick.run();
+        else new AlertDialog.Builder(this).setTitle("Восстановление кампании")
+            .setMessage("Резервная копия станет текущим сохранением. При необходимости сначала экспортируй текущий прогресс.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Выбрать копию",(d,w)->pick.run()).show();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null||!begin())return;
+        if(result!=RESULT_OK || data==null || data.getData()==null) return;
         Uri uri=data.getData();
-        worker.execute(()->{
-            File tmp=new File(getCacheDir(),"npr-export-"+java.util.UUID.randomUUID()+".zip");
-            try{
-                python().callAttr("export_state",root.getAbsolutePath(),tmp.getAbsolutePath());
-                try(InputStream in=new FileInputStream(tmp);OutputStream out=getContentResolver().openOutputStream(uri,"w")){
-                    if(out==null)throw new IOException("export_open");
-                    byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+        cancelled=false;
+        if(request==EXPORT) work("Создание резервной копии…",()->exportTo(uri),v->feedback.setText("Резервная копия сохранена."));
+        if(request==RESTORE) {
+            restoreFrom(uri,"");
+        }
+    }
+
+    private JSONObject exportTo(Uri uri) throws Exception {
+        File file=new File(getCacheDir(),"export-"+UUID.randomUUID()+".zip");
+        try {
+            module(engine.module).callAttr("export_state",rootPath(),file.getAbsolutePath());
+            try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"w")) {
+                if(out==null) throw new IOException("export_open");
+                transfer(in,out,4L*1024*1024*1024);
+            }
+            return new JSONObject();
+        } finally {file.delete();}
+    }
+
+    private void restoreFrom(Uri uri,String token) {
+        work("Проверка резервной копии…",()->{
+            File file=new File(getCacheDir(),"restore-"+UUID.randomUUID()+".zip");
+            File code=new File(getCacheDir(),"restore-code-"+UUID.randomUUID()+".zip");
+            try {
+                try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(file)) {
+                    if(in==null) throw new IOException("backup_open");
+                    transfer(in,out,4L*1024*1024*1024);
                 }
-                end(()->progress.setText("Полный снимок локального состояния экспортирован."));
-            }catch(Throwable e){error(e);}finally{tmp.delete();}
+                PyObject info=module("mobile_storage").callAttr("backup_metadata",file.getAbsolutePath());
+                String format=info.get("format").toString();
+                if((engine==EngineChoice.SHIKI) != format.startsWith("npr-mobile-original/")) throw new IOException("backup_campaign");
+                String revision=info.get("code_revision").toString();
+                File pointer=new File(root,"current.json");
+                boolean reuse=pointer.isFile() && revision.equals(Snapshot.json(readLocal(pointer)).optString("code_revision"));
+                if(!reuse && engine==EngineChoice.BLEACH && token.isEmpty()) return new JSONObject().put("needs_token",true);
+                if(!reuse) Snapshot.restoreCode(engine,revision,token,code);
+                return call("restore_state",rootPath(),file.getAbsolutePath(),reuse?"":code.getAbsolutePath(),true);
+            } finally {file.delete();code.delete();}
+        }, value->{
+            if(value.optBoolean("needs_token")){token(key->restoreFrom(uri,key));return;}
+            draft=null;action.setText("");render(value);feedback.setText("Сохранение восстановлено.");
         });
     }
-    @Override public void onDestroy(){gone=true;worker.shutdown();super.onDestroy();}
+
+    private static byte[] readLocal(File file) throws IOException {
+        try(FileInputStream in=new FileInputStream(file);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
+            transfer(in,out,1024*1024);return out.toByteArray();
+        }
+    }
+
+    private static void transfer(InputStream in,OutputStream out,long max) throws IOException {
+        byte[] buffer=new byte[65536];int size;long count=0;
+        while((size=in.read(buffer))!=-1) {
+            count+=size;
+            if(count>max) throw new IOException("archive_limit");
+            out.write(buffer,0,size);
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if(MainActivity.BUSY.get()) return;
+        if(draft==null){super.onBackPressed();return;}
+        new AlertDialog.Builder(this).setTitle("Выйти из кампании?").setMessage("Черновик хода будет отброшен.")
+            .setNegativeButton("Остаться",null).setPositiveButton("Выйти",(d,w)->finish()).show();
+    }
+
+    @Override protected void onDestroy() {
+        gone=true;
+        if(generating){cancelled=true;LocalQwen.cancel();}
+        worker.shutdown();
+        super.onDestroy();
+    }
 }

@@ -1,0 +1,11 @@
+<resources>
+    <style name="NprTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#DFB777</item>
+        <item name="android:windowBackground">#11161A</item>
+        <item name="android:statusBarColor">#11161A</item>
+        <item name="android:navigationBarColor">#11161A</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
