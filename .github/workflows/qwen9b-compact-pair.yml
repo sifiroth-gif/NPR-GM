@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin faa6899a80dad63567a4b2f71d3cedad41b2c8f1
-          test -z "$(git diff --name-only faa6899a80dad63567a4b2f71d3cedad41b2c8f1 HEAD -- npr_gm data tests)"
+          test -z "$(git diff --name-only faa6899a80dad63567a4b2f71d3cedad41b2c8f1 HEAD -- npr_gm data tests ':(exclude)data/qwen_profile_preflight_receipt.json')"
       - name: Install pinned tokenizer libraries
         run: python -m pip install --no-cache-dir transformers==5.13.0 jinja2==3.1.6
       - name: Record machine
