@@ -16,7 +16,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_nprgm_client_LocalQwen_generate
  JNIEnv* env,jclass,jint fd,jbyteArray system,jbyteArray user,jint limit,jint window,jint threads,jfloat temperature){
  std::lock_guard<std::mutex> lock(guard);
  try{
-  if(!system||!user||limit<1||limit>768||(window!=2048&&window!=4096&&window!=8192)||threads<2||threads>8||temperature<0||temperature>1.5f)throw std::runtime_error("invalid_request");
+  if(!system||!user||limit<1||limit>2048||(window!=2048&&window!=4096&&window!=8192&&window!=16384&&window!=32768)||threads<2||threads>8||temperature<0||temperature>1.5f)throw std::runtime_error("invalid_request");
   struct stat st{};if(fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<1024)throw std::runtime_error("model_not_seekable");
   auto read=[&](jbyteArray arr){
    jsize n=env->GetArrayLength(arr);if(n<1||n>131072)throw std::runtime_error("prompt_size");

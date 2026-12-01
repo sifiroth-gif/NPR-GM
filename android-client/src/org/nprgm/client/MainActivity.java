@@ -111,7 +111,8 @@ public final class MainActivity extends Activity {
    });
   }else caption("Пока нет локальных кампаний.");
   button("Новая игра",()->createDialog(false));
-  button("Продолжить Шики из снимка NPR",()->createDialog(true));
+  button("Шики — оригинальный движок",()->{Intent i=new Intent(this,OriginalActivity.class);i.putExtra("model",selectedModel());i.putExtra("threads",threads());startActivity(i);});
+  button("Шики — свободная литературная ветвь",()->createDialog(true));
   button("Восстановить резервную копию",()->{
    if(!draftGm.isEmpty()){toast("Сначала прими или отклони черновик");return;}
    Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,RESTORE);
@@ -312,7 +313,7 @@ public final class MainActivity extends Activity {
   text("Температура");float[] temps={0f,0.3f,0.7f,1f};Spinner s=spinner(new String[]{"0","0,3","0,7","1,0"});s.setSelection(temp()==0?0:temp()==0.3f?1:temp()==1?3:2);
   button("Сохранить настройки",()->{getPreferences(0).edit().putInt("window",windows[w.getSelectedItemPosition()]).putInt("threads",counts[t.getSelectedItemPosition()]).putInt("limit",limits[l.getSelectedItemPosition()]).putFloat("temperature",temps[s.getSelectedItemPosition()]).apply();toast("Настройки сохранены");});
   title("Хранение");caption("Данные находятся в памяти приложения. Перед переустановкой экспортируй каждую кампанию. Весовые файлы не входят в резервную копию. Сборка подписана временным ключом.");
-  caption("NPR-GM 0.4 • локальный клиент. Без обязательного облака. Сетевые запросы только по твоей команде для импорта или каталога моделей.");
+  caption("NPR-GM 0.5 • локальный клиент. Без обязательного облака. Сетевые запросы только по твоей команде для импорта или каталога моделей.");
  }
  @Override public void onDestroy(){gone=true;pause=true;worker.shutdown();super.onDestroy();}
 }

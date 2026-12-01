@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
- package="org.nprgm.client" android:versionCode="3" android:versionName="0.4.0">
- <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+>
+ 
  <uses-permission android:name="android.permission.INTERNET"/>
  <application android:label="NPR-GM Client" android:theme="@android:style/Theme.Material.NoActionBar"
  android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
  <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
- </activity></application>
+ </activity>
+ <activity android:name=".OriginalActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
+ </application>
 </manifest>
