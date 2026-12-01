@@ -238,6 +238,18 @@ memory — адресные заметки. Когда сцена устанав
 
 Если начало новой кампании, создай первую обстановку по вводным. Герой ещё ничего не сделал. Если это внеигровое обращение, верни draft как ответ вне игры без вымышленных событий и времени. Если игрок явно просит запомнить постоянную поправку или пожелание, включи его в memory с authority=player; evidence в этом случае дословная формулировка игрока. Для манеры ведения subject=guidance. Сохраняется после подтверждения."""
 
+OPENING_SYSTEM = """Напиши первую сцену интерактивного романа на русском. Обращайся к герою на «ты». Покажи в двух или трёх предложениях, что он видит и слышит вокруг себя. Начни с конкретной детали и закончи событием, на которое игрок может отреагировать. Мысли, решения и реплики героя принадлежат игроку. Верни один JSON-объект. В ключе draft пиши готовую художественную прозу."""
+
+SCENE_RETRY = """Продолжи интерактивный роман на русском. Ответь на последнюю заявку игрока двумя или тремя предложениями. Покажи, что изменилось вокруг героя и как отреагировал мир. Используй действующие указания игрока. Его мысли, поступки и реплики оставь за ним. Верни один JSON-объект с ключом draft. В draft пиши сцену, обращаясь к герою на «ты»."""
+
+COMPACT_SYSTEM = """Ты ведущий текстовой игры. Продолжи рассказ на русском от второго лица. Опиши последствия заявки player_input в одном или двух абзацах. Учитывай последние события, подтверждённые факты, player_guidance и corrections. Мысли, решения и реплики героя принадлежат игроку. NPC действуют по своим мотивам и знаниям. Развивай ситуацию и оставь игроку следующий выбор.
+
+Верни один JSON-объект. Ключ draft содержит готовый текст сцены. Добавь только нужные изменения: seconds (прошедшие секунды от at), location, present (ID присутствующих NPC), events или memory.
+
+Когда требуется источник или бросок, вместо сцены отправь объект с одним полем requests. Его элементы содержат op и параметры. Доступны recall с query, entry с ref, npc с id, note с key, world с seconds, roll с id и purpose. При наступлении срока процесса проверь world до продвижения времени.
+
+Запись events имеет seconds, summary, visibility, operations. Операции NPR включают upsert_npc, set_fact, set_belief, start_process, configure_process и take_process_step. Запись memory имеет key (латинский ID), subject, text, category, status, visibility. Для заметки player_known укажи evidence с точной цитатой из draft. При обновлении записи укажи previous с ID подтверждённого источника."""
+
 OUT_OF_GAME = """Отвечай игроку вне игры на русском. Обращение находится в player_input. В draft дай краткий ответ. Игровое время остаётся прежним.
 
 Формат ответа: {"draft":"...","memory":[]}. Только эти два поля. Если игрок просит запомнить правило, предпочтение или поправку, добавь запись в memory. Формат записи: {"key":"short.latin.id","category":"canon","subject":"guidance","status":"open","visibility":"player_known","authority":"player","text":"...","evidence":"..."}. В evidence дословно скопируй достаточный фрагмент player_input, сохранив буквы и знаки. Subject guidance обозначает постоянное указание о правилах или манере ведения. Для поправки к факту укажи его subject. Если игрок исправляет существующую запись, сохрани её key, category и subject, а в поле previous укажи текущий source_event этой записи. Новая запись появляется после подтверждения игроком."""
@@ -252,7 +264,25 @@ def guidance(root):
         """, (GUIDANCE,))]
 
 
-def prepare(root, player):
+def compact_context(current, packet, player):
+    setting = current["campaign"]
+    lines = [f"Кампания «{setting['title']}». Герой — {setting['player']['name']}. Место — {current['location']}.",
+             f"Завязка — {setting['rules'].get('initial_premise', '')}"]
+    if packet.get("recent_turns"):
+        lines.append("Последние сцены:\n" + "\n".join(row["gm"]["text"] for row in packet["recent_turns"]))
+    if packet["player_guidance"]:
+        lines.append("Указания игрока:\n" + "\n".join(row["text"] for row in packet["player_guidance"]))
+    records = {key: packet[key] for key in ("latest_events", "corrections", "actors", "memory", "rolls_for_this_action",
+               "world_facts", "npc_ids", "addressed_history") if packet.get(key)}
+    if packet.get("world", {}).get("due") or packet.get("world", {}).get("next"):
+        records.update(at=packet["at"], world=packet["world"])
+    if records:
+        lines.append("Подтверждённое состояние мира:\n" + encoded(records))
+    lines.append(f"Заявка игрока — {player}" if player else "Начни сцену по завязке.")
+    return "\n\n".join(lines)
+
+
+def prepare(root, player, compact=False):
     require(isinstance(player, str) and len(player) <= 8000, "player_text")
     _, _, _, preparation, _, compaction = core(root)
     current_game = game(root)
@@ -303,13 +333,23 @@ def prepare(root, player):
                           "superseded": bool(hit["superseded_by"])})
             seen.add(ref)
     packet["addressed_history"] = older
-    packet["opening_scene"] = not current["recent"] and not player.strip()
+    opening = not current["recent"] and not player.strip()
+    packet["opening_scene"] = opening
     outside = bool(OOC.match(player))
     packet["out_of_game"] = outside
     packet["player_input"] = player
     if outside:
         packet = {key: packet[key] for key in ("campaign", "player_guidance", "memory", "addressed_history", "player_input")}
-    return encoded({"cursor": cursor, "system": OUT_OF_GAME if outside else SYSTEM, "user": encoded(packet),
+    system = OUT_OF_GAME if outside else SYSTEM
+    user = encoded(packet)
+    if compact and not outside:
+        system = OPENING_SYSTEM if opening else COMPACT_SYSTEM
+        user = compact_context(current, packet, player)
+    forecast = packet.get("world", {})
+    retry_as_scene = (compact and not opening and not outside and not forecast.get("due") and not forecast.get("more_due")
+                      and not packet.get("rolls_for_this_action"))
+    return encoded({"cursor": cursor, "system": system, "user": user, "opening": opening,
+                    "scene_retry": SCENE_RETRY if retry_as_scene else "",
                     "opened": [hit["ref"] for hit in older]})
 
 
@@ -370,6 +410,7 @@ def resolve_requests(root, cursor, raw, previous_recalls=0):
 def memory_operations(root, proposal, *, body, player, outside):
     _, world, continuity, *_ = core(root)
     operations = []
+    omitted = 0
     seen = set()
     for entry in world.sequence(proposal, "memory", 12):
         world.fields(entry, ("key", "category", "subject", "text", "status", "visibility"),
@@ -381,14 +422,19 @@ def memory_operations(root, proposal, *, body, player, outside):
             require(is_public and entry.get("authority") == "player", "memory_needs_player_authority")
         if outside or is_public:
             excerpt = entry.get("evidence")
-            require(isinstance(excerpt, str) and len(excerpt.strip()) >= 8 and
-                    excerpt in (player if outside else body), "memory_needs_source_excerpt")
+            grounded = isinstance(excerpt, str) and len(excerpt.strip()) >= 8 and excerpt in (player if outside else body)
+            if not grounded and not outside:
+                # The exact prose stays in the journal and remains searchable.
+                # A paraphrased or invented quote cannot establish a separate fact.
+                omitted += 1
+                continue
+            require(grounded, "memory_needs_source_excerpt")
         require(outside or entry["subject"] != GUIDANCE, "memory_player_authority")
         values = {k:v for k,v in entry.items() if k not in ("evidence", "authority")}
         op = dict(values, op="remember", authority="player" if outside else "played" if is_public else "plan")
         continuity.validate_note(op)
         operations.append(op)
-    return operations
+    return operations, omitted
 
 
 def events_for(root, candidate, current, turn_id, player):
@@ -408,12 +454,12 @@ def events_for(root, candidate, current, turn_id, player):
                 require(op.get("actor") != PLAYER, "player_agency")
         world.validate_event(event)
         events.append(event)
-    operations = memory_operations(root, candidate.get("memory", []), body=candidate["draft"], player=player, outside=False)
+    operations, omitted = memory_operations(root, candidate.get("memory", []), body=candidate["draft"], player=player, outside=False)
     for i, operation in enumerate(operations, 1):
         events.append({"id": f"{turn_id}.m{i}", "at": end, "summary": operation["text"],
                        "visibility": operation["visibility"], "source_ref": "local-turn:"+turn_id,
                        "operations": [operation]})
-    return events, end
+    return events, end, omitted
 
 
 def ooc_event(root, current, turn_id, player, raw):
@@ -421,7 +467,7 @@ def ooc_event(root, current, turn_id, player, raw):
     data = json.loads(raw)
     world.fields(data, ("draft",), ("memory",), label="out-of-game reply")
     draft = world.text_value(data["draft"], "response", 3400)
-    changes = memory_operations(root, data.get("memory", []), body=draft, player=player, outside=True)
+    changes, _ = memory_operations(root, data.get("memory", []), body=draft, player=player, outside=True)
     return {"id": turn_id, "at": current["at"], "summary": draft, "visibility": "player_known",
             "source_ref": "local-player:"+turn_id, "operations": changes}
 
@@ -437,7 +483,7 @@ def inspect(root, cursor, player, raw, opened="[]"):
             _, world, *_ = core(root)
             data = json.loads(raw)
             world.fields(data, ("draft",), ("seconds", "location", "present", "beat", "events", "memory", "focus"), label="turn proposal")
-            events, at = events_for(root, data, current, turn_id, player)
+            events, at, omitted = events_for(root, data, current, turn_id, player)
             actors = list(dict.fromkeys([PLAYER, *world.sequence(data.get("present", []), "present", 12)]))
             scene = {"id": turn_id, "actors": actors, "beat": data.get("beat", "character")}
             if data.get("focus"):
@@ -445,7 +491,8 @@ def inspect(root, cursor, player, raw, opened="[]"):
             receipt = current_game.prepare({"id": turn_id, "expected_revision": current["revision"], "at": at,
                 "location": data.get("location", current["location"]), "player_input": player, "text": data["draft"],
                 "scene": scene, "events": events, "source_ref": "local-turn:"+turn_id, "source_status": "exact"})
-            return encoded({"ok": True, "scene": receipt["text"], "ticket": encoded({"draft_sha": receipt["draft_sha"]})})
+            return encoded({"ok": True, "scene": receipt["text"], "ticket": encoded({"draft_sha": receipt["draft_sha"]}),
+                            "unconfirmed_notes": omitted})
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         return encoded({"ok": False, "feedback": [str(exc)[:1500]]})
 

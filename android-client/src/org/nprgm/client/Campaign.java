@@ -60,6 +60,11 @@ final class Campaign {
   text(player,8000);text(gm,16000);rows.put(new JSONObject().put("n",expected+1).put("player",player).put("gm",gm));save(c);return c;
  }
  JSONObject notes(String id,String value)throws Exception{JSONObject c=load(id);c.put("notes",value);save(c);return c;}
+ void delete(String id)throws Exception{
+  File target=file(id);
+  new AtomicFile(target).delete();
+  if(target.exists())throw new IOException("campaign_delete");
+ }
  static Set<String> terms(String q){
   Set<String> s=new HashSet<>();for(String w:q.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))if(w.length()>=5&&!Arrays.asList("который","сейчас","почему","расскажи","сделать","можешь","дальше","пожалуйста","после","когда","чтобы","затем","продолжай").contains(w)){s.add(w);if(s.size()>=24)break;}return s;
  }

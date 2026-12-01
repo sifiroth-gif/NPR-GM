@@ -4,11 +4,11 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.ParcelFileDescriptor;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -246,7 +246,7 @@ public final class OriginalActivity extends Activity {
         boolean ready = current != null;
         boolean reviewing = draft != null;
         boolean hasMemory = ready && current.optBoolean("semantic_files");
-        String model = settings.getString("name", "");
+        String model = GmModel.label(this,settings);
         setup.setVisibility(ready ? View.GONE : View.VISIBLE);
         restoreButton.setVisibility(isLocal()?View.GONE:View.VISIBLE);
         composer.setVisibility(ready ? View.VISIBLE : View.GONE);
@@ -342,7 +342,7 @@ public final class OriginalActivity extends Activity {
         if (message.contains("semantic_install_required") || message.contains("semantic_model_missing")) return "Требуется установка модели памяти.";
         if (message.contains("github_http_401") || message.contains("github_http_403") || message.contains("github_http_404")) return "GitHub отклонил запрос. Проверь доступ к репозиторию и срок действия токена.";
         if (message.contains("context_budget") || message.contains("tokenize_failed") || message.contains("source_prompt_budget")) return "Контекст ведущего заполнен. Выбери больший размер в меню кампании.";
-        if (message.contains("model_load_failed") || message.contains("model_not_seekable") || message.contains("model_missing")
+        if (message.contains("model_load_failed") || message.contains("model_not_seekable") || message.contains("model_missing") || message.contains("model_slice")
             || message.contains("model_open_failed") || message.contains("unsupported_model") || message.contains("chat_template"))
             return "Ведущий не загрузился. Выбери совместимый файл GGUF на устройстве. Заявка сохранена.";
         if (message.contains("stale_candidate")) return "Сохранение обновилось. Открой кампанию заново.";
@@ -435,21 +435,9 @@ public final class OriginalActivity extends Activity {
         }, this::render);
     }
 
-    private ParcelFileDescriptor openModel(String model) throws IOException {
-        Uri uri=Uri.parse(model);
-        if ("content".equals(uri.getScheme())) return getContentResolver().openFileDescriptor(uri,"r");
-        if ("file".equals(uri.getScheme())) {
-            File file=new File(uri.getPath()).getCanonicalFile();
-            File known=new File(getNoBackupFilesDir(),"models").getCanonicalFile();
-            if (known.equals(file.getParentFile()) && file.getName().endsWith(".gguf") && file.isFile())
-                return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-        }
-        throw new IOException("model_missing");
-    }
-
     private void generate() {
         String input=action.getText().toString().trim();
-        String model=settings.getString("uri", "");
+        String model=GmModel.selected(this,settings);
         if ((input.isEmpty() && !(isLocal() && current!=null && current.optInt("local_turns")==0)) || input.length()>8000) {feedback.setText("Введи заявку до 8000 знаков.");return;}
         if (MainActivity.BUSY.get()) return;
         cancelled=false;
@@ -462,18 +450,27 @@ public final class OriginalActivity extends Activity {
         generating=true;
         work("Ведущий готовит ход…", () -> {
             if(isLocal()) PortableWorlds.holdInput(root,input);
+            LocalQwen.load();
             LocalQwen.resetCancellation();
             try {return generateDraft(model,input);}
-            finally {LocalQwen.release();SemanticEncoder.release();}
+            finally {SemanticEncoder.release();}
         }, value -> {
             draft=new Draft(value.optString("cursor"),input,value.optString("candidate"),value.optString("opened"),value.optString("scene"));
             draftView.setText("Черновик хода\n\n"+draft.prose);
+            int omitted=value.optInt("unconfirmed_notes");
+            if(omitted>0) feedback.setText("Заметки без точной цитаты пропущены ("+omitted+"). Текст сцены сохранится в хронике после принятия.");
             scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
         });
     }
 
     private JSONObject generateDraft(String model,String input) throws Exception {
-        JSONObject packet=call("prepare",rootPath(),input);
+        boolean compact=isLocal() && GmModel.BUILT_IN.equals(model);
+        JSONObject packet=compact?call("prepare",rootPath(),input,true):call("prepare",rootPath(),input);
+        boolean opening=compact && packet.optBoolean("opening");
+        int firstBudget=opening?768:compact?1024:2048;
+        int repairBudget=opening?1024:2048;
+        int format=opening?LocalQwen.PORTABLE_OPENING:isLocal()?LocalQwen.PORTABLE_TURN:LocalQwen.GENERIC_JSON;
+        float temperature=compact?0.65f:0.25f;
         String cursor=packet.getString("cursor"), user=packet.getString("user"), system=packet.getString("system");
         LinkedHashSet<String> opened=new LinkedHashSet<>();
         JSONArray initial=packet.getJSONArray("opened");
@@ -481,25 +478,33 @@ public final class OriginalActivity extends Activity {
         int rounds=0, recalls=0;
         boolean repaired=false;
         byte[] instructions=Campaign.clean(system).getBytes(StandardCharsets.UTF_8);
-        int window=settings.getInt("campaign_context",isLocal()?16384:32768), threads=settings.getInt("threads",4);
+        byte[] sceneRetry=Campaign.clean(packet.optString("scene_retry")).getBytes(StandardCharsets.UTF_8);
+        byte[] sceneContext=Campaign.clean(user).getBytes(StandardCharsets.UTF_8);
+        int window=campaignWindow();
+        int[] cpu=LocalQwen.threads(this,settings.getInt("threads",4));
         SemanticEncoder.release();
-        try (ParcelFileDescriptor fd=openModel(model)) {
-            if(fd==null) throw new IOException("model_open_failed");
+        try (AssetFileDescriptor descriptor=GmModel.open(this,model)) {
             for(int step=0;step<5;step++) {
                 if(cancelled) throw new IOException("cancelled");
                 String raw;
                 JSONObject candidate;
                 try {
-                    byte[] answer=LocalQwen.generateStructured(fd.getFd(),instructions,Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.25f);
+                    boolean proseOnly=repaired && rounds==0 && sceneRetry.length>0;
+                    int budget=proseOnly?768:repaired?repairBudget:firstBudget;
+                    byte[] answer=LocalQwen.generateStructured(descriptor.getParcelFileDescriptor().getFd(),descriptor.getStartOffset(),
+                        descriptor.getDeclaredLength(),proseOnly?sceneRetry:instructions,
+                        proseOnly?sceneContext:Campaign.clean(user).getBytes(StandardCharsets.UTF_8),budget,window,cpu[0],cpu[1],
+                        temperature,proseOnly?LocalQwen.PORTABLE_OPENING:format);
                     if(answer==null) throw new IOException("native_empty");
                     raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
                     candidate=new JSONObject(raw);
                 } catch (JSONException | IOException | RuntimeException e) {
-                    if(e instanceof RuntimeException && !"incomplete_output".equals(e.getMessage())
-                        && !"empty_generation".equals(e.getMessage())) throw e;
+                    if(!(e instanceof JSONException) && !"incomplete_output".equals(e.getMessage())
+                        && !"empty_generation".equals(e.getMessage()) && !"native_empty".equals(e.getMessage())) throw e;
                     if(repaired || step==4) throw new IOException("incomplete_output",e);
                     repaired=true;
                     user+="\nВерни один завершённый JSON. Сократи сцену, сохрани заявку и подтверждённые факты.";
+                    if(compact) user+="\nДостаточно одного-двух абзацев. Опусти пустые поля и заверши объект.";
                     continue;
                 }
                 JSONArray requests=candidate.optJSONArray("requests");
@@ -524,6 +529,7 @@ public final class OriginalActivity extends Activity {
                     repaired=true;
                     user+="\nИсправь ошибки исходной проверки. Заявка и источники прежние. Верни исправленный JSON.\n"
                           +review.optJSONArray("feedback");
+                    if(isLocal()) user+="\nИсправь только указанные ошибки в ответе ниже и сохрани формат итогового ответа.\n"+raw;
                 }
                 if(user.getBytes(StandardCharsets.UTF_8).length>131072) throw new IOException("source_prompt_budget");
             }
@@ -566,12 +572,18 @@ public final class OriginalActivity extends Activity {
     }
 
     private void contextDialog() {
-        int[] contexts={16384,32768,65536};
-        int currentWindow=settings.getInt("campaign_context",isLocal()?16384:32768);
+        int[] contexts={8192,16384,32768,65536};
+        int currentWindow=campaignWindow();
         new AlertDialog.Builder(this).setTitle("Контекст ведущего")
-            .setSingleChoiceItems(new String[]{"16 384 токена","32 768 токенов","65 536 токенов"},currentWindow==16384?0:currentWindow==32768?1:2,
+            .setSingleChoiceItems(new String[]{"8 192 токена","16 384 токена","32 768 токенов","65 536 токенов"},
+                java.util.Arrays.binarySearch(contexts,currentWindow),
                 (dialog,index)->{settings.edit().putInt("campaign_context",contexts[index]).apply();dialog.dismiss();})
             .setNegativeButton("Отмена",null).show();
+    }
+
+    private int campaignWindow() {
+        int normal=isLocal()?(GmModel.BUILT_IN.equals(GmModel.selected(this,settings))?8192:16384):32768;
+        return settings.getInt("campaign_context",normal);
     }
 
     private void searchDialog() {

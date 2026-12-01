@@ -17,6 +17,9 @@ final class ModelCatalog {
         }
     }
     static final Entry[] ENTRIES={
+        new Entry("qwen35-2b","Qwen3.5-2B · Q4_K_M · 1,28 ГБ",
+            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+            "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",1280835840L),
         new Entry("qwen35-4b","Qwen3.5-4B · Q4_K_M · 3,03 ГБ",
             "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf",
             "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14",3032091584L),

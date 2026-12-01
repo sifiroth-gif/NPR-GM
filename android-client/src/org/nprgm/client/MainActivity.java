@@ -2,6 +2,7 @@ package org.nprgm.client;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
@@ -50,6 +51,7 @@ public final class MainActivity extends Activity {
   page=isModelPicker()?1:0;
   loadModels();
   show(page);
+  if(!isModelPicker()) worker.execute(()->PortableWorlds.cleanDeleted(this));
  }
  @Override protected void onNewIntent(Intent intent){
   super.onNewIntent(intent);setIntent(intent);show(isModelPicker()?1:0);
@@ -112,10 +114,12 @@ public final class MainActivity extends Activity {
   button("Новая кампания",this::newWorldDialog);
   for(JSONObject item:PortableWorlds.list(this)){
    String id=item.optString("id");
-   campaignCard(item.optString("title","Кампания"),item.optString("hero"),"Продолжить",()->openLocal(id));
+   String name=item.optString("title","Кампания");
+   campaignCard(name,item.optString("hero"),()->openLocal(id),()->deleteCampaign(name,EngineChoice.LOCAL,id));
   }
   for(EngineChoice engine:new EngineChoice[]{EngineChoice.SHIKI,EngineChoice.BLEACH}){
-   if(engine.installed(this))campaignCard(engine.title,"На устройстве","Продолжить",()->openGame(engine));
+   if(engine.installed(this))campaignCard(engine.title,"На устройстве",()->openGame(engine),
+     ()->deleteCampaign(engine.title,engine,""));
   }
   button("Восстановить из файла",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
     .setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),PORTABLE_RESTORE));
@@ -124,7 +128,7 @@ public final class MainActivity extends Activity {
     .setNegativeButton("Отмена",null).show());
   if(!campaigns.list().isEmpty()) button("Старые локальные истории",()->show(3));
  }
- void campaignCard(String name,String description,String label,Runnable open){
+ void campaignCard(String name,String description,Runnable open,Runnable delete){
   LinearLayout card=new LinearLayout(this);
   card.setOrientation(LinearLayout.VERTICAL);
   card.setPadding(dp(16),dp(15),dp(16),dp(12));
@@ -137,8 +141,34 @@ public final class MainActivity extends Activity {
   if(!description.isEmpty()){
    TextView detail=new TextView(this);detail.setTextColor(MUTED);detail.setTextSize(14);detail.setText(description);card.addView(detail);
   }
-  Button launch=new Button(this);launch.setAllCaps(false);launch.setText(label);
-  launch.setOnClickListener(v->open.run());card.addView(launch);controls.add(launch);
+  LinearLayout actions=new LinearLayout(this);card.addView(actions);
+  Button launch=new Button(this);launch.setAllCaps(false);launch.setText("Продолжить");
+  launch.setOnClickListener(v->open.run());actions.addView(launch,new LinearLayout.LayoutParams(0,-2,1));controls.add(launch);
+  Button options=new Button(this);options.setText("⋮");options.setContentDescription("Меню кампании «"+name+"»");
+  actions.addView(options,new LinearLayout.LayoutParams(dp(54),-2));controls.add(options);
+  options.setOnClickListener(v->{
+   PopupMenu popup=new PopupMenu(this,options);
+   popup.getMenu().add("Удалить кампанию").setOnMenuItemClickListener(item->{delete.run();return true;});
+   popup.show();
+  });
+ }
+
+ private void deleteCampaign(String name,EngineChoice kind,String id){
+  confirmDeletion(name,()->{
+   if(!begin())return;
+   worker.execute(()->{
+    try{
+     boolean cleaned=PortableWorlds.deleteCampaign(this,kind,id);
+     done(()->{show(0);toast(cleaned?"Кампания удалена":"Кампания удалена из списка. Очистка продолжится при запуске.");});
+    }catch(IOException e){done(()->{show(0);toast("Не удалось удалить кампанию.");});}
+   });
+  });
+ }
+
+ private void confirmDeletion(String name,Runnable delete){
+  new AlertDialog.Builder(this).setTitle("Удалить кампанию?")
+    .setMessage("«"+name+"». Локальное сохранение и правки этой кампании будут удалены. Удаление окончательное.")
+    .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->delete.run()).show();
  }
  void openGame(EngineChoice engine){
   Intent intent=new Intent(this,OriginalActivity.class);intent.putExtra("campaign",engine.name());startActivity(intent);
@@ -240,12 +270,22 @@ public final class MainActivity extends Activity {
   try{
    JSONObject c=campaigns.load(activeId);JSONArray rows=c.getJSONArray("turns");String kind=c.getString("kind");
    title(c.getString("title"));if(kind.equals("shiki"))caption("Локальная ветвь от "+c.getString("cursor")+" • не каноническая запись NPR");
-   caption("Сохранено ходов: "+rows.length()+" · Модель: "+preferences.getString("name","не выбрана"));
+   caption("Сохранено ходов: "+rows.length()+" · Ведущий: "+GmModel.label(this,preferences));
    if(rows.length()==0)text(c.getString("initial").isEmpty()?c.getString("seed"):c.getString("initial"));
    else{JSONObject last=rows.getJSONObject(rows.length()-1);caption("Последняя заявка: "+last.getString("player"));text(last.getString("gm"));}
    button("Хроника",()->history(activeId));button("Память / поправки игрока",()->editNotes(activeId));
    button("Поиск по истории",()->recallDialog(activeId));
    button("Резервная копия кампании",()->{exportId=activeId;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"NPR-"+activeId+".zip");startActivityForResult(i,EXPORT);});
+   String id=activeId;
+   button("Удалить кампанию",()->confirmDeletion(c.optString("title"),()->{
+    if(!begin())return;
+    worker.execute(()->{
+     try{
+      campaigns.delete(id);
+      done(()->{if(draftId.equals(id))clearDraft();activate("");action=null;pendingAction="";show(0);toast("Кампания удалена");});
+     }catch(Exception e){fail(e);}
+    });
+   }));
    if(!draftGm.isEmpty()&&draftId.equals(activeId)){
     title("Черновик хода");caption(draftPlayer);text(draftGm);
     button("Принять и сохранить ход",this::accept);
@@ -304,11 +344,14 @@ public final class MainActivity extends Activity {
  int threads(){return preferences.getInt("threads",4);}
  int limit(){return preferences.getInt("limit",512);}
  float temp(){return preferences.getFloat("temperature",0.7f);}
- String selectedModel(){return preferences.getString("uri","");}
+ String selectedModel(){return GmModel.selected(this,preferences);}
  String generate(String uri,String system,String user)throws Exception{
-  try(ParcelFileDescriptor fd=openModel(uri)){
-   if(fd==null)throw new IOException("model_open_failed");
-   byte[] out=LocalQwen.generateChat(fd.getFd(),Campaign.clean(system).getBytes(StandardCharsets.UTF_8),Campaign.clean(user).getBytes(StandardCharsets.UTF_8),limit(),window(),threads(),temp());
+  LocalQwen.load();
+  int[] cpu=LocalQwen.threads(this,threads());
+  try(AssetFileDescriptor model=GmModel.open(this,uri)){
+   byte[] out=LocalQwen.generateChat(model.getParcelFileDescriptor().getFd(),model.getStartOffset(),model.getDeclaredLength(),
+     Campaign.clean(system).getBytes(StandardCharsets.UTF_8),Campaign.clean(user).getBytes(StandardCharsets.UTF_8),
+     limit(),window(),cpu[0],cpu[1],temp());
    if(out==null)throw new IOException("native_empty");
    return sanitizeReply(new String(out,StandardCharsets.UTF_8));
   }
@@ -328,7 +371,11 @@ public final class MainActivity extends Activity {
  }
  void modelPage(){
   title("Ведущие");caption("Выбранный ведущий работает на телефоне. Модель памяти устанавливается отдельно в кампании.");
-  text("Выбран · "+preferences.getString("name","не выбран"));
+  String label=GmModel.label(this,preferences);
+  text(label.isEmpty()?"Выбери ведущего":"Выбран · "+label);
+  String builtIn=GmModel.builtInName(this);
+  if(!builtIn.isEmpty()&&!GmModel.BUILT_IN.equals(selectedModel()))
+   button("Выбрать встроенного ведущего",()->selectModel(GmModel.BUILT_IN,builtIn));
   button("Найти на Hugging Face",()->searchDialog(false));button("Найти на GitHub",()->searchDialog(true));button("Импортировать GGUF с устройства",this::pick);
   String[] names=new String[entries.size()];for(int i=0;i<entries.size();i++){ModelCatalog.Entry e=entries.get(i);names[i]=e.label+(ModelCatalog.installed(modelRoot,e).exists()?" · на диске":ModelCatalog.partial(modelRoot,e).exists()?" · частично":"");}
   models=spinner(names);
@@ -371,7 +418,7 @@ public final class MainActivity extends Activity {
   if(!begin())return;pause=false;downloading=true;lock(true);status.setText("Подготовка "+e.label);
   worker.execute(()->{
    try{File f=ModelCatalog.acquire(modelRoot,e,()->pause||gone,bytes->runOnUiThread(()->{if(!gone&&progress!=null){progress.setProgress((int)(bytes*1000/e.size));status.setText(bytes==e.size?"Проверка SHA-256…":String.format(Locale.ROOT,"%.2f / %.2f ГБ",bytes/1e9,e.size/1e9));}}));
-    done(()->{downloading=false;selectModel(Uri.fromFile(f),e.label);});
+    done(()->{downloading=false;selectModel(Uri.fromFile(f).toString(),e.label);});
    }catch(Exception e1){String msg=safeError(e1);done(()->{downloading=false;lock(false);status.setText("Загрузка не завершена: "+msg+". Частичный файл сохранён, если доступен.");});}
   });
  }
@@ -380,7 +427,9 @@ public final class MainActivity extends Activity {
    .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
     if(BUSY.get())return;File f=ModelCatalog.installed(modelRoot,e),p=ModelCatalog.partial(modelRoot,e);
     boolean ok=(!f.exists()||f.delete())&(!p.exists()||p.delete());
-    if(!f.exists()&&Uri.fromFile(f).toString().equals(selectedModel()))preferences.edit().remove("uri").remove("name").apply();
+    if(!f.exists()&&Uri.fromFile(f).toString().equals(selectedModel())){
+     preferences.edit().remove("uri").remove("name").apply();LocalQwen.releaseInBackground();
+    }
     show(1);toast(ok?"Файлы удалены":"Удалены не все файлы");
    }).show();
  }
@@ -388,8 +437,8 @@ public final class MainActivity extends Activity {
 
  private boolean isModelPicker(){return getIntent().getBooleanExtra(PICK_GM,false);}
 
- private void selectModel(Uri uri,String name){
-  preferences.edit().putString("uri",uri.toString()).putString("name",name).apply();
+ private void selectModel(String uri,String name){
+  preferences.edit().putString("uri",uri).putString("name",name).apply();
   if(isModelPicker()){setResult(RESULT_OK);finish();}
   else{show(1);toast("Ведущий выбран");}
  }
@@ -397,15 +446,6 @@ public final class MainActivity extends Activity {
   if(selectedModel().isEmpty()||q.trim().isEmpty()||q.length()>4000){toast("Выбери модель и тестовый запрос");return;}
   if(!begin())return;String uri=selectedModel();status.setText("Локальная генерация…");
   worker.execute(()->{try{String out=generate(uri,"Отвечай на русском языке.",q);done(()->status.setText(out));}catch(Throwable e){fail(e);}});
- }
- ParcelFileDescriptor openModel(String value)throws Exception{
-  Uri uri=Uri.parse(value);
-  if("file".equals(uri.getScheme())){
-   File f=new File(uri.getPath()).getCanonicalFile();boolean known=false;
-   for(ModelCatalog.Entry e:entries)if(f.equals(ModelCatalog.installed(modelRoot,e).getCanonicalFile())&&f.length()==e.size)known=true;
-   if(!known)throw new IOException("unknown_model");return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
-  }
-  if(!"content".equals(uri.getScheme()))throw new IOException("unknown_uri");return getContentResolver().openFileDescriptor(uri,"r");
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
@@ -420,16 +460,17 @@ public final class MainActivity extends Activity {
   try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}catch(Exception ignored){}
   if(name==null||!name.toLowerCase(Locale.ROOT).endsWith(".gguf")){toast("Выбери GGUF");return;}
   try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-   selectModel(uri,name);}catch(Exception e){toast("Нет постоянного доступа к файлу");}
+   selectModel(uri.toString(),name);}catch(Exception e){toast("Нет постоянного доступа к файлу");}
  }
  void settings(){
-  title("Локальная генерация");caption("Увеличение контекста требует памяти. На Pixel начни с 4096 или 8192; при нехватке RAM уменьши размер. Модель загружается заново для каждого ответа.");
+  title("Локальная генерация");
+  if(LocalQwen.pixelProfile()) caption("Профиль Pixel 10 Pro включён. При нагреве или экономии заряда приложение снижает нагрузку.");
   text("Контекст");int[] windows={2048,4096,8192};Spinner w=spinner(new String[]{"2048","4096","8192"});w.setSelection(window()==2048?0:window()==4096?1:2);
   text("Потоки CPU");int[] counts={2,4,6,8};Spinner t=spinner(new String[]{"2","4","6","8"});t.setSelection(threads()==2?0:threads()==6?2:threads()==8?3:1);
   text("Максимум токенов ответа");int[] limits={256,384,512,768};Spinner l=spinner(new String[]{"256","384","512","768"});l.setSelection(limit()==256?0:limit()==384?1:limit()==768?3:2);
   text("Температура");float[] temps={0f,0.3f,0.7f,1f};Spinner s=spinner(new String[]{"0","0,3","0,7","1,0"});s.setSelection(temp()==0?0:temp()==0.3f?1:temp()==1?3:2);
   button("Сохранить настройки",()->{preferences.edit().putInt("window",windows[w.getSelectedItemPosition()]).putInt("threads",counts[t.getSelectedItemPosition()]).putInt("limit",limits[l.getSelectedItemPosition()]).putFloat("temperature",temps[s.getSelectedItemPosition()]).apply();toast("Настройки сохранены");});
-  title("Хранение");caption("Резервная копия каждой кампании доступна в её меню. Ведущие и поисковая модель устанавливаются отдельно.");
+  title("Хранение");caption("Резервная копия и управление памятью доступны в меню кампании.");
  }
  @Override public void onDestroy(){gone=true;pause=true;worker.shutdown();super.onDestroy();}
 }

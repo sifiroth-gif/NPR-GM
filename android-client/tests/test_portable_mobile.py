@@ -65,6 +65,33 @@ class PortableCampaignTests(unittest.TestCase):
                 current.checkpoint(snapshot)
             self.assertEqual(snapshot.read_bytes(), saved)
 
+    def test_invalid_scene_quote_does_not_block_acceptance(self):
+        prose = "В тумане звенит медный колокол."
+        good = {"key":"bell","subject":"beacon","category":"canon","status":"open","visibility":"player_known",
+                "text":"У маяка слышен колокол.","evidence":prose}
+        bad = dict(good, key="beacon", text="Маяк обитаем.", evidence="В маяке горит свет.")
+        packet = self.prepare()
+        reviewed = self.inspect(packet, "", {"draft":prose, "memory":[good, bad]})
+        self.assertTrue(reviewed["ok"], reviewed)
+        self.assertEqual(reviewed["unconfirmed_notes"], 1)
+        result = json.loads(mobile.commit(self.root, packet["cursor"], "", reviewed["ticket"]))
+        self.assertEqual(result["last_reply"], prose)
+        self.assertEqual([row["key"] for row in json.loads(mobile.memory_view(self.root))["rows"]], ["bell"])
+
+    def test_compact_scene_retry_keeps_confirmed_guidance_and_respects_rolls(self):
+        state = self.play("", {"draft":"На пирсе звенит колокол."})
+        mobile.revise_note(self.root,state["revision"],"","","Подача","В начале укажи погоду.",True)
+        action = "Пытаюсь открыть заклинивший люк"
+        packet = json.loads(mobile.prepare(self.root,action,True))
+        self.assertIn("В начале укажи погоду.",packet["user"])
+        self.assertIn("На пирсе звенит колокол.",packet["user"])
+        self.assertTrue(packet["scene_retry"])
+        request = json.dumps({"requests":[{"op":"roll","id":"attempt","purpose":"проверка люка"}]})
+        mobile.resolve_requests(self.root,packet["cursor"],request)
+        updated = json.loads(mobile.prepare(self.root,action,True))
+        self.assertIn("rolls_for_this_action",updated["user"])
+        self.assertFalse(updated["scene_retry"])
+
     def test_edit_preferences_and_out_of_game_source(self):
         start = "Ведущему: давай меньше мелодрамы и больше сухого юмора."
         state = self.play(start, {"draft":"Принято.","memory":[{"key":"style","category":"canon","subject":"guidance",

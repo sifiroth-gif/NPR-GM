@@ -14,10 +14,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 import org.json.JSONObject;
 
 final class PortableWorlds {
@@ -74,6 +82,47 @@ final class PortableWorlds {
         if (id == null || !id.matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))
             throw new IOException("campaign_id");
         return new File(new File(context.getNoBackupFilesDir(), "worlds"), id);
+    }
+
+    static synchronized boolean deleteCampaign(Context context, EngineChoice kind, String id) throws IOException {
+        Path base=context.getNoBackupFilesDir().getCanonicalFile().toPath();
+        Path directory=(kind==EngineChoice.LOCAL?root(context,id):kind.root(context)).toPath();
+        Path parent=directory.getParent().toRealPath();
+        Path expected=kind==EngineChoice.LOCAL?base.resolve("worlds"):base;
+        if(!expected.equals(parent) || !Files.isDirectory(directory,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("campaign_missing");
+        Path removed=expected.resolve(".deleted-"+UUID.randomUUID());
+        Files.move(directory,removed,StandardCopyOption.ATOMIC_MOVE);
+        return cleanTree(removed);
+    }
+
+    static synchronized void cleanDeleted(Context context) {
+        File base=context.getNoBackupFilesDir();
+        for(File dir:new File[]{base,new File(base,"worlds")}) {
+            if(!Files.isDirectory(dir.toPath(),LinkOption.NOFOLLOW_LINKS)) continue;
+            File[] removed=dir.listFiles(file->file.getName().matches("\\.deleted-[a-f0-9-]{36}"));
+            if(removed!=null) for(File file:removed) cleanTree(file.toPath());
+        }
+    }
+
+    private static boolean cleanTree(Path removed) {
+        try {
+            Files.walkFileTree(removed,new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult visitFile(Path file,BasicFileAttributes attributes) throws IOException {
+                    Files.delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override public FileVisitResult postVisitDirectory(Path directory,IOException failure) throws IOException {
+                    if(failure!=null) throw failure;
+                    Files.delete(directory);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            return true;
+        } catch(IOException e) {
+            return false;
+        }
     }
 
     static List<JSONObject> list(Context context) {
