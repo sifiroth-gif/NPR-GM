@@ -30,7 +30,7 @@ jobs:
         run: bash android-client/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NPR-GM-Client-0.3
+          name: NPR-GM-Client-0.4
           path: android-client/dist/
           if-no-files-found: error
           retention-days: 7

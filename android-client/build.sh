@@ -24,8 +24,8 @@ cp "$out/dex/classes.dex" "$out/payload/"
 (cd "$out/payload" && zip -q -r "$out/base.apk" classes.dex lib assets)
 "$bt/zipalign" -f -P 16 4 "$out/base.apk" "$out/aligned.apk"
 keytool -genkeypair -keystore "$out/lab.jks" -storepass android -keypass android -alias lab -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NPR-GM Client,O=Prototype"
-"$bt/apksigner" sign --ks "$out/lab.jks" --ks-key-alias lab --ks-pass pass:android --key-pass pass:android --out dist/NPR-GM-Client-0.3.apk "$out/aligned.apk"
-"$bt/apksigner" verify --verbose --print-certs dist/NPR-GM-Client-0.3.apk
-"$bt/aapt2" dump badging dist/NPR-GM-Client-0.3.apk
-(cd dist && sha256sum NPR-GM-Client-0.3.apk > SHA256SUMS)
+"$bt/apksigner" sign --ks "$out/lab.jks" --ks-key-alias lab --ks-pass pass:android --key-pass pass:android --out dist/NPR-GM-Client-0.4.apk "$out/aligned.apk"
+"$bt/apksigner" verify --verbose --print-certs dist/NPR-GM-Client-0.4.apk
+"$bt/aapt2" dump badging dist/NPR-GM-Client-0.4.apk
+(cd dist && sha256sum NPR-GM-Client-0.4.apk > SHA256SUMS)
 rm -f dist/*.idsig

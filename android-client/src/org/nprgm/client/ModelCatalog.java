@@ -29,7 +29,7 @@ final class ModelCatalog {
     static boolean allowed(URL u){
         String h=u.getHost().toLowerCase(Locale.ROOT);
         return "https".equals(u.getProtocol())&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443)
-          &&(h.equals("huggingface.co")||h.endsWith(".huggingface.co")||h.endsWith(".hf.co"));
+          &&(h.equals("huggingface.co")||h.endsWith(".huggingface.co")||h.endsWith(".hf.co")||h.equals("github.com")||h.equals("release-assets.githubusercontent.com")||h.equals("objects.githubusercontent.com"));
     }
     static boolean validRange(String header,long offset,long size){
         return ("bytes "+offset+"-"+(size-1)+"/"+size).equals(header);
