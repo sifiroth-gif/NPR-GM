@@ -1,0 +1,31 @@
+name: NPR-GM Android client build
+on:
+  push:
+    branches: [main]
+    paths: ['android-client/**', '.github/workflows/android-client.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SDK and NDK
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+      - name: Native arm64 and APK
+        run: bash android-client/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NPR-GM-Client-0.2
+          path: android-client/dist/
+          if-no-files-found: error
+          retention-days: 7
