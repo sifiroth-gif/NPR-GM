@@ -1,0 +1,34 @@
+name: NPR-GM Android lab APK
+on:
+  push:
+    branches: [main]
+    paths: ['android-lab/**', '.github/workflows/android-lab.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Ensure SDK 35 and build tools
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/aapt2" ]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Compile, test, sign and verify APK
+        run: bash android-lab/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NPR-GM-Lab-0.1
+          path: android-lab/dist/
+          if-no-files-found: error
+          retention-days: 7
