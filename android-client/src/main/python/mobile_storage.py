@@ -14,7 +14,7 @@ def backup_metadata(source):
         require(entry.file_size <= 1024*1024, "backup_metadata")
         info = json.loads(archive.read(entry))
     require(isinstance(info, dict) and info.get("format") in (
-        "npr-mobile-original/1", "npr-mobile-original/2", "bleach-mobile-original/1"), "backup_format")
+        "npr-mobile-original/1", "npr-mobile-original/2", "bleach-mobile-original/1", "npr-mobile-local/1"), "backup_format")
     return info
 
 
@@ -67,7 +67,7 @@ def revision(value):
     return value
 
 
-def trusted_code(root, previous, code_revision, trusted_zip):
+def trusted_code(root, previous, code_revision, trusted_zip, *, backup=None):
     """Use previously installed code or a new ZIP fetched from the fixed repository."""
     if previous.get("code_revision") == code_revision:
         name = previous.get("code_dir", "code")
@@ -77,11 +77,16 @@ def trusted_code(root, previous, code_revision, trusted_zip):
         code = root/name
         require(code.is_dir(), "engine_missing")
         return name, code, False
-    require(bool(trusted_zip), "trusted_code_required")
+    require(bool(trusted_zip) or backup is not None, "trusted_code_required")
     name = "code-" + str(uuid.uuid4())
     code = root/name
     try:
-        extract(trusted_zip, code)
+        if trusted_zip:
+            extract(trusted_zip, code)
+        else:
+            from mobile_engine import verify_code
+            extract(backup, code, prefix="code")
+            verify_code(code, code_revision)
     except BaseException:
         shutil.rmtree(code, ignore_errors=True)
         raise
@@ -102,7 +107,7 @@ def restore(root, source, trusted_zip, replace, format_names, validate):
     generation = str(uuid.uuid4())
     state = root/"states"/generation
     state.parent.mkdir(parents=True, exist_ok=True)
-    code_name, code, fresh = trusted_code(root, old, code_revision, trusted_zip)
+    code_name, code, fresh = trusted_code(root, old, code_revision, trusted_zip, backup=source)
     try:
         read_component(source, "state", state, legacy=meta["format"] == "npr-mobile-original/1")
         updated = validate(code, state, meta)

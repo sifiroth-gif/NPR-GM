@@ -6,7 +6,8 @@ import java.io.File;
 /** A maintained engine, with a separate local save and immutable source archive. */
 enum EngineChoice {
     SHIKI("Мугами Шики", "NPR", "game-state/shiki", "npr_mobile", "original-shiki"),
-    BLEACH("Bleach · Арата", "Bleach-RPG-", "game-state", "bleach_mobile", "original-bleach");
+    BLEACH("Bleach · Арата", "Bleach-RPG-", "game-state", "bleach_mobile", "original-bleach"),
+    LOCAL("Кампания", "", "", "portable_mobile", "worlds");
 
     final String title, repository, branch, module, directory;
 

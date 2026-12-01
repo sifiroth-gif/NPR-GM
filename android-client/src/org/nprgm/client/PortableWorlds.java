@@ -1,0 +1,88 @@
+package org.nprgm.client;
+
+import android.content.Context;
+import android.net.Uri;
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import org.json.JSONObject;
+
+final class PortableWorlds {
+    private PortableWorlds() {}
+
+    static synchronized PyObject module(Context context, String name) {
+        if (!Python.isStarted()) Python.start(new AndroidPlatform(context.getApplicationContext()));
+        return Python.getInstance().getModule(name);
+    }
+
+    static JSONObject call(Context context, String method, Object... args) throws Exception {
+        return new JSONObject(module(context, "portable_mobile").callAttr(method, args).toString());
+    }
+
+    static File root(Context context, String id) throws IOException {
+        if (id == null || !id.matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))
+            throw new IOException("campaign_id");
+        return new File(new File(context.getNoBackupFilesDir(), "worlds"), id);
+    }
+
+    static List<JSONObject> list(Context context) {
+        File[] children = new File(context.getNoBackupFilesDir(), "worlds").listFiles(File::isDirectory);
+        List<JSONObject> campaigns = new ArrayList<>();
+        if (children == null) return campaigns;
+        Arrays.sort(children, Comparator.comparingLong((File file) -> new File(file, "campaign.sqlite").lastModified()).reversed());
+        for (File child : children) {
+            try {
+                File directory = root(context, child.getName());
+                if (!new File(directory, "campaign.sqlite").isFile()) continue;
+                try (InputStream input = new FileInputStream(new File(directory, "campaign.json"));
+                     ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                    transfer(input, output, 8192);
+                    JSONObject item = new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
+                    if (child.getName().equals(item.optString("id"))) campaigns.add(item);
+                }
+            } catch (Exception ignored) {
+                // An unfinished import does not prevent opening other campaigns.
+            }
+        }
+        return campaigns;
+    }
+
+    static File engineAsset(Context context) throws IOException {
+        File archive = new File(context.getCacheDir(), "npr-engine.zip");
+        try (InputStream source = context.getAssets().open("npr-engine.zip");
+             FileOutputStream target = new FileOutputStream(archive)) {
+            transfer(source, target, 12L * 1024 * 1024);
+        }
+        return archive;
+    }
+
+    static void copyDocument(Context context, Uri uri, File file, long maximum) throws IOException {
+        try (InputStream input = context.getContentResolver().openInputStream(uri);
+             FileOutputStream output = new FileOutputStream(file)) {
+            if (input == null) throw new IOException("backup_open");
+            transfer(input, output, maximum);
+        }
+    }
+
+    static void transfer(InputStream input, OutputStream output, long maximum) throws IOException {
+        byte[] buffer = new byte[65536];
+        long total = 0;
+        for (int count; (count = input.read(buffer)) != -1;) {
+            total += count;
+            if (total > maximum) throw new IOException("archive_limit");
+            output.write(buffer, 0, count);
+        }
+    }
+}

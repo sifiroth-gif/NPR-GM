@@ -196,7 +196,10 @@ E5_FILES = set(E5_WEIGHTS)
 _ENCODERS={}
 
 def semantic_folder(root):
-    return Path(root).parent/"semantic-e5"/E5_REVISION
+    parent = Path(root).parent
+    base = parent.parent if parent.name == "worlds" else parent
+    return base / "semantic-e5" / E5_REVISION
+
 
 def digest_file(path):
     d=hashlib.sha256()
@@ -277,6 +280,38 @@ def install_memory(root):
             shutil.rmtree(stage, ignore_errors=True)
     memory_encoder(root)
 
+
+
+def import_memory(root, source):
+    folder = semantic_folder(root)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if verified_model(folder, full=True):
+        return
+    stage = folder.parent / ("import-" + str(uuid.uuid4()))
+    stage.mkdir()
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = {}
+            for item in archive.infolist():
+                if not item.is_dir() and PurePosixPath(item.filename).name in E5_WEIGHTS:
+                    name = PurePosixPath(item.filename).name
+                    require(name not in entries, "semantic_duplicate")
+                    entries[name] = item
+            require(set(entries) == E5_FILES, "semantic_archive")
+            for name, item in entries.items():
+                _, size, sha = E5_WEIGHTS[name]
+                require(item.file_size == size, "semantic_size")
+                with archive.open(item) as handle, (stage/name).open("xb") as output:
+                    shutil.copyfileobj(handle, output, 1024*1024)
+                require(digest_file(stage/name) == sha, "semantic_checksum")
+        atomic(stage/"MODEL.json", {"repo": E5_REPO, "revision": E5_REVISION,
+                                      "sha256": {name: info[2] for name, info in E5_WEIGHTS.items()}})
+        if folder.exists():
+            shutil.rmtree(folder)
+        os.replace(stage, folder)
+        _ENCODERS.clear()
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 def configure_semantic(root):
     _, code, _, _, _ = current(root)

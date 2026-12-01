@@ -9,7 +9,8 @@ trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/test" build/native-libs/arm64-v8a build/native-assets/licenses dist
 javac -encoding UTF-8 -d "$out/test" src/org/nprgm/client/ModelCatalog.java tests/org/nprgm/client/CatalogTest.java
 java -cp "$out/test" org.nprgm.client.CatalogTest
-PYTHONPATH=src/main/python python3 -m unittest discover -s tests -v
+python3 tools/prepare_engine.py
+PYTHONPATH=src/main/python NPR_BUNDLED_ENGINE_ZIP="$PWD/build/native-assets/npr-engine.zip" python3 -m unittest discover -s tests -v
 git clone --depth 1 --branch b12678 https://github.com/ggml-org/llama.cpp.git "$out/llama"
 git -C "$out/llama" rev-parse HEAD
 cp "$out/llama/LICENSE" build/native-assets/licenses/llama.cpp.txt
@@ -29,13 +30,13 @@ gradle --no-daemon assembleRelease
 apk="$(find build/outputs/apk/release -name '*-unsigned.apk' -type f | head -1)"
 test -n "$apk"
 "$bt/zipalign" -f -P 16 4 "$apk" "$out/aligned.apk"
-artifact="dist/NPR-GM-1.0.0.apk"
+artifact="dist/NPR-GM-1.1.0.apk"
 if [ -n "${NPR_SIGNING_KEYSTORE:-}" ]; then
     : "${NPR_SIGNING_STOREPASS:?Signing password required}"
     "$bt/apksigner" sign --ks "$NPR_SIGNING_KEYSTORE" --ks-key-alias "${NPR_SIGNING_ALIAS:-npr-gm}" \
         --ks-pass env:NPR_SIGNING_STOREPASS --out "$artifact" "$out/aligned.apk"
 else
-    artifact="dist/NPR-GM-1.0.0-ci.apk"
+    artifact="dist/NPR-GM-1.1.0-ci.apk"
     keytool -genkeypair -keystore "$out/ci.jks" -storepass android -keypass android \
         -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NPR GM CI"
     "$bt/apksigner" sign --ks "$out/ci.jks" --ks-key-alias ci --ks-pass pass:android \

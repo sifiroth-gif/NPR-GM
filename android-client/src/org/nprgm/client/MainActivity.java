@@ -18,7 +18,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
- static final int PICK=91,EXPORT=92,RESTORE=93;
+ static final int PICK=91,EXPORT=92,RESTORE=93,PORTABLE_RESTORE=94;
  static final int BG=0xff11161a,INK=0xfff0eee7,GOLD=0xffdfb777,MUTED=0xffaeb9bd;
  static final AtomicBoolean BUSY=new AtomicBoolean(false);
  final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -98,27 +98,96 @@ public final class MainActivity extends Activity {
   lock(BUSY.get());
  }
  void games(){
-  title("Кампании");
-  for(EngineChoice engine:EngineChoice.values()){
-   LinearLayout card=new LinearLayout(this);
-   card.setOrientation(LinearLayout.VERTICAL);
-   card.setPadding(dp(16),dp(15),dp(16),dp(12));
-   android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable();
-   surface.setColor(0xff1d262b);surface.setCornerRadius(dp(18));surface.setStroke(dp(1),0xff374247);
-   card.setBackground(surface);
-   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(10));content.addView(card,lp);
-   TextView heading=new TextView(this);heading.setText(engine.title);heading.setTextSize(23);heading.setTextColor(INK);
-   heading.setTypeface(android.graphics.Typeface.create("serif",android.graphics.Typeface.NORMAL));card.addView(heading);
-   TextView detail=new TextView(this);detail.setTextColor(MUTED);detail.setTextSize(14);
-   detail.setText(engine.installed(this)?"Сохранение на устройстве":(engine==EngineChoice.SHIKI?"Кампания NPR":"Кампания из закрытого GitHub"));card.addView(detail);
-   Button open=new Button(this);open.setAllCaps(false);open.setText(engine.installed(this)?"Продолжить":"Подключить кампанию");
-   open.setOnClickListener(v->openGame(engine));card.addView(open);controls.add(open);
+  button("Новая кампания",this::newWorldDialog);
+  for(JSONObject item:PortableWorlds.list(this)){
+   String id=item.optString("id");
+   campaignCard(item.optString("title","Кампания"),item.optString("hero"),"Продолжить",()->openLocal(id));
   }
-  caption(getPreferences(0).getString("name","").isEmpty()?"Ведущий ещё не выбран":"Ведущий · "+getPreferences(0).getString("name",""));
-  button("Другие локальные истории",()->show(3));
+  for(EngineChoice engine:new EngineChoice[]{EngineChoice.SHIKI,EngineChoice.BLEACH}){
+   boolean installed=engine.installed(this);
+   String detail=installed?"На устройстве":(engine==EngineChoice.SHIKI?"Кампания NPR":"Закрытая кампания Bleach");
+   campaignCard(engine.title,detail,installed?"Продолжить":"Подключить",()->openGame(engine));
+  }
+  button("Восстановить из файла",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+    .setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),PORTABLE_RESTORE));
+  if(!campaigns.list().isEmpty()) button("Старые локальные истории",()->show(3));
+ }
+ void campaignCard(String name,String description,String label,Runnable open){
+  LinearLayout card=new LinearLayout(this);
+  card.setOrientation(LinearLayout.VERTICAL);
+  card.setPadding(dp(16),dp(15),dp(16),dp(12));
+  android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable();
+  surface.setColor(0xff1d262b);surface.setCornerRadius(dp(18));surface.setStroke(dp(1),0xff374247);
+  card.setBackground(surface);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(10));content.addView(card,lp);
+  TextView heading=new TextView(this);heading.setText(name);heading.setTextSize(23);heading.setTextColor(INK);
+  heading.setTypeface(android.graphics.Typeface.create("serif",android.graphics.Typeface.NORMAL));card.addView(heading);
+  if(!description.isEmpty()){
+   TextView detail=new TextView(this);detail.setTextColor(MUTED);detail.setTextSize(14);detail.setText(description);card.addView(detail);
+  }
+  Button launch=new Button(this);launch.setAllCaps(false);launch.setText(label);
+  launch.setOnClickListener(v->open.run());card.addView(launch);controls.add(launch);
  }
  void openGame(EngineChoice engine){
   Intent intent=new Intent(this,OriginalActivity.class);intent.putExtra("campaign",engine.name());startActivity(intent);
+ }
+ void openLocal(String id){
+  startActivity(new Intent(this,OriginalActivity.class).putExtra("campaign","LOCAL").putExtra("local_id",id));
+ }
+ EditText campaignField(LinearLayout container,String label,int maximum,int lines){
+  TextView caption=new TextView(this);caption.setText(label);caption.setTextSize(13);caption.setTextColor(MUTED);container.addView(caption);
+  EditText field=new EditText(this);
+  field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES |
+    (lines>1?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
+  field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maximum)});
+  field.setMinLines(lines);field.setMaxLines(lines+2);container.addView(field);
+  return field;
+ }
+ void newWorldDialog(){
+  ScrollView scroll=new ScrollView(this);LinearLayout fields=new LinearLayout(this);
+  fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(24),dp(10),dp(24),dp(8));scroll.addView(fields);
+  EditText name=campaignField(fields,"Название",120,1),hero=campaignField(fields,"Главный герой",120,1);
+  EditText place=campaignField(fields,"Место начала (по желанию)",220,1);
+  EditText premise=campaignField(fields,"Мир и завязка (по желанию)",6000,3);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Новая кампания").setView(scroll)
+    .setNegativeButton("Отмена",null).setPositiveButton("Создать",null).create();
+  dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   String title=name.getText().toString().trim(), actor=hero.getText().toString().trim();
+   if(title.isEmpty()){name.setError("Введи название");return;}
+   if(actor.isEmpty()){hero.setError("Введи имя героя");return;}
+   String location=place.getText().toString(),start=premise.getText().toString();
+   if(!begin())return;
+   dialog.dismiss();
+   worker.execute(()->{
+    try{
+     File bundle=PortableWorlds.engineAsset(this);
+     String id=PortableWorlds.call(this,"create",getNoBackupFilesDir().getAbsolutePath(),bundle.getAbsolutePath(),
+       title,actor,location,start).getString("id");
+     done(()->{show(0);openLocal(id);});
+    }catch(Exception|LinkageError e){fail(e);}
+   });
+  }));
+  dialog.show();
+ }
+ void restoreLocal(Uri uri){
+  if(!begin())return;
+  worker.execute(()->{
+   File file=new File(getCacheDir(),"campaign-"+UUID.randomUUID()+".zip");
+   try{
+    PortableWorlds.copyDocument(this,uri,file,4L*1024*1024*1024);
+    String format=PortableWorlds.module(this,"mobile_storage").callAttr("backup_metadata",file.getAbsolutePath()).get("format").toString();
+    if(format.equals("npr-mobile-local/1")){
+     String id=PortableWorlds.call(this,"import_state",getNoBackupFilesDir().getAbsolutePath(),
+       PortableWorlds.engineAsset(this).getAbsolutePath(),file.getAbsolutePath()).getString("id");
+     done(()->{show(0);openLocal(id);});
+    }else{
+     EngineChoice choice=format.startsWith("bleach-")?EngineChoice.BLEACH:EngineChoice.SHIKI;
+     done(()->startActivity(new Intent(this,OriginalActivity.class).setData(uri)
+       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("campaign",choice.name())));
+    }
+   }catch(Exception|LinkageError e){fail(e);}
+   finally{file.delete();}
+  });
  }
  void storiesPage(){
   title("Локальные истории");button("К кампаниям",()->show(0));
@@ -304,6 +373,7 @@ public final class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();
+  if(request==PORTABLE_RESTORE){restoreLocal(uri);return;}
   if(request==EXPORT){String key=exportId;if(key.isEmpty()||!begin())return;
    worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("backup_open");campaigns.exportZip(key,out);done(()->toast("Резервная копия записана"));}catch(Exception e){fail(e);}});return;
   }
