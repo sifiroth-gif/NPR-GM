@@ -20,12 +20,17 @@ jobs:
       - name: SDK and NDK
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK required}}"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/aapt2" ] || [ ! -f "$sdk/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" ]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -1)"
+            test -n "$manager"
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          fi
       - name: Native arm64 and APK
         run: bash android-client/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: NPR-GM-Client-0.2
+          name: NPR-GM-Client-0.3
           path: android-client/dist/
           if-no-files-found: error
           retention-days: 7
