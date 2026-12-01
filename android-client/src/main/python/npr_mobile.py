@@ -230,8 +230,12 @@ class MobileE5:
         self.max_tokens=max_tokens
     def __call__(self,texts):
         from java import jarray,jclass
-        java_encoder=jclass("org.nprgm.client.SemanticEncoder")
-        out=java_encoder.encode(self.folder,jarray(jclass("java.lang.String"))(texts),self.max_tokens)
+        java_error = jclass("java.lang.Throwable")
+        try:
+            java_encoder = jclass("org.nprgm.client.SemanticEncoder")
+            out = java_encoder.encode(self.folder, jarray(jclass("java.lang.String"))(texts), self.max_tokens)
+        except java_error as error:
+            raise RuntimeError("semantic_runtime") from error
         result=[[float(x) for x in v] for v in out]
         require(len(result)==len(texts) and all(len(v)==384 for v in result),"semantic_shape")
         return result

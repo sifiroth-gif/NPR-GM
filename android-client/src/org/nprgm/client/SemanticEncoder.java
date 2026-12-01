@@ -8,11 +8,14 @@ import java.util.*;
 /** Same E5 ONNX graph and Hugging Face tokenizer as the original NPR encoder.
  * Attention-mask mean pooling followed by L2 normalization. No network here. */
 public final class SemanticEncoder {
-    static { System.loadLibrary("npr_tokenizer"); }
     private static native long[] encodeTokens(String tokenizer,String[] text);
     private static OrtSession session;
     private static String loadedPath="";
-    private static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
+
+    private static final class Runtime {
+        static { System.loadLibrary("npr_tokenizer"); }
+        static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
+    }
 
     private static void open(String directory)throws Exception{
         File model=new File(directory,"model.onnx").getCanonicalFile();
@@ -23,7 +26,7 @@ public final class SemanticEncoder {
         try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
             options.setIntraOpNumThreads(2);
             options.setInterOpNumThreads(1);
-            session=ENV.createSession(path,options);
+            session=Runtime.ENV.createSession(path,options);
         }
         loadedPath=path;
         if(!session.getInputNames().contains("input_ids")||!session.getInputNames().contains("attention_mask")){
@@ -63,9 +66,9 @@ public final class SemanticEncoder {
                 count = batch * width;
             }
             long[] shape={batch,width};
-            try(OnnxTensor tokens=OnnxTensor.createTensor(ENV,LongBuffer.wrap(ids),shape);
-                OnnxTensor attention=OnnxTensor.createTensor(ENV,LongBuffer.wrap(mask),shape);
-                OnnxTensor types=OnnxTensor.createTensor(ENV,LongBuffer.wrap(new long[count]),shape)){
+            try(OnnxTensor tokens=OnnxTensor.createTensor(Runtime.ENV,LongBuffer.wrap(ids),shape);
+                OnnxTensor attention=OnnxTensor.createTensor(Runtime.ENV,LongBuffer.wrap(mask),shape);
+                OnnxTensor types=OnnxTensor.createTensor(Runtime.ENV,LongBuffer.wrap(new long[count]),shape)){
                 Map<String,OnnxTensor> feed=new HashMap<>();
                 feed.put("input_ids",tokens);feed.put("attention_mask",attention);
                 if(session.getInputNames().contains("token_type_ids"))feed.put("token_type_ids",types);

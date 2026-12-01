@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
  static final int PICK=91,EXPORT=92,RESTORE=93,PORTABLE_RESTORE=94;
+ static final String PICK_GM="pick_gm";
  static final int BG=0xff11161a,INK=0xfff0eee7,GOLD=0xffdfb777,MUTED=0xffaeb9bd;
  static final AtomicBoolean BUSY=new AtomicBoolean(false);
  final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -38,12 +39,12 @@ public final class MainActivity extends Activity {
   modelRoot=new File(getNoBackupFilesDir(),"models");modelRoot.mkdirs();
   campaigns=new Campaign(new File(getNoBackupFilesDir(),"campaigns"),root);
   activeId=getPreferences(0).getString("campaign","");
-  page=getIntent().getBooleanExtra("models",false)?1:0;
+  page=isModelPicker()?1:0;
   loadModels();
   show(page);
  }
  @Override protected void onNewIntent(Intent intent){
-  super.onNewIntent(intent);setIntent(intent);show(intent.getBooleanExtra("models",false)?1:0);
+  super.onNewIntent(intent);setIntent(intent);show(isModelPicker()?1:0);
  }
  @Override protected void onResume(){
   super.onResume();if(page==0&&content!=null&&!BUSY.get())show(0);
@@ -92,7 +93,9 @@ public final class MainActivity extends Activity {
   TextView head=new TextView(this);head.setText("NPR-GM");head.setTextSize(28);head.setTextColor(GOLD);shell.addView(head);
   LinearLayout tabs=new LinearLayout(this);String[] names={"Кампании","Ведущие","Настройки"};
   for(int i=0;i<names.length;i++){final int index=i;Button b=new Button(this);b.setAllCaps(false);b.setText(names[i]);b.setTextSize(12);if(i==page)b.setTextColor(GOLD);b.setOnClickListener(v->show(index));tabs.addView(b,new LinearLayout.LayoutParams(0,-2,1));controls.add(b);}
-  shell.addView(tabs);
+  if(isModelPicker()){
+   Button back=new Button(this);back.setAllCaps(false);back.setText("К кампании");back.setOnClickListener(v->finish());shell.addView(back);
+  }else shell.addView(tabs);
   ScrollView scroll=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(1);scroll.addView(content);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(shell);
   if(page==0)games();else if(page==1)modelPage();else if(page==2)settings();else storiesPage();
   lock(BUSY.get());
@@ -104,12 +107,13 @@ public final class MainActivity extends Activity {
    campaignCard(item.optString("title","Кампания"),item.optString("hero"),"Продолжить",()->openLocal(id));
   }
   for(EngineChoice engine:new EngineChoice[]{EngineChoice.SHIKI,EngineChoice.BLEACH}){
-   boolean installed=engine.installed(this);
-   String detail=installed?"На устройстве":(engine==EngineChoice.SHIKI?"Кампания NPR":"Закрытая кампания Bleach");
-   campaignCard(engine.title,detail,installed?"Продолжить":"Подключить",()->openGame(engine));
+   if(engine.installed(this))campaignCard(engine.title,"На устройстве","Продолжить",()->openGame(engine));
   }
   button("Восстановить из файла",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
     .setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE),PORTABLE_RESTORE));
+  button("Импорт с GitHub",()->new AlertDialog.Builder(this).setTitle("Импорт кампании")
+    .setItems(new String[]{EngineChoice.SHIKI.title,EngineChoice.BLEACH.title},(d,i)->openGame(i==0?EngineChoice.SHIKI:EngineChoice.BLEACH))
+    .setNegativeButton("Отмена",null).show());
   if(!campaigns.list().isEmpty()) button("Старые локальные истории",()->show(3));
  }
  void campaignCard(String name,String description,String label,Runnable open){
@@ -136,7 +140,7 @@ public final class MainActivity extends Activity {
  }
  EditText campaignField(LinearLayout container,String label,int maximum,int lines){
   TextView caption=new TextView(this);caption.setText(label);caption.setTextSize(13);caption.setTextColor(MUTED);container.addView(caption);
-  EditText field=new EditText(this);
+  EditText field=new EditText(this);field.setHint(label);
   field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES |
     (lines>1?InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
   field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maximum)});
@@ -157,14 +161,25 @@ public final class MainActivity extends Activity {
    if(actor.isEmpty()){hero.setError("Введи имя героя");return;}
    String location=place.getText().toString(),start=premise.getText().toString();
    if(!begin())return;
-   dialog.dismiss();
+   dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+   dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+   dialog.setCancelable(false);
    worker.execute(()->{
     try{
      File bundle=PortableWorlds.engineAsset(this);
      String id=PortableWorlds.call(this,"create",getNoBackupFilesDir().getAbsolutePath(),bundle.getAbsolutePath(),
        title,actor,location,start).getString("id");
-     done(()->{show(0);openLocal(id);});
-    }catch(Exception|LinkageError e){fail(e);}
+     done(()->{dialog.dismiss();show(0);openLocal(id);});
+    }catch(Exception|LinkageError e){
+     String error=PortableWorlds.error(e);
+     done(()->{
+      dialog.setCancelable(true);
+      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+      dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+      premise.setError(error);
+      toast(error);
+     });
+    }
    });
   }));
   dialog.show();
@@ -308,7 +323,11 @@ public final class MainActivity extends Activity {
   text("Выбран · "+getPreferences(0).getString("name","не выбран"));
   button("Найти на Hugging Face",()->searchDialog(false));button("Найти на GitHub",()->searchDialog(true));button("Импортировать GGUF с устройства",this::pick);
   String[] names=new String[entries.size()];for(int i=0;i<entries.size();i++){ModelCatalog.Entry e=entries.get(i);names[i]=e.label+(ModelCatalog.installed(modelRoot,e).exists()?" · на диске":ModelCatalog.partial(modelRoot,e).exists()?" · частично":"");}
-  models=spinner(names);models.setSelection(Math.min(1,entries.size()-1));
+  models=spinner(names);
+  String current=selectedModel();
+  for(int i=0;i<entries.size();i++) if(current.equals(Uri.fromFile(ModelCatalog.installed(modelRoot,entries.get(i))).toString())) {
+   models.setSelection(i);break;
+  }
   status=text("");progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);content.addView(progress);
   button("Скачать / выбрать установленную",()->download(entries.get(models.getSelectedItemPosition())));
   pauseButton=button("Приостановить",()->{pause=true;if(status!=null)status.setText("Остановка после текущего блока…");});pauseButton.setEnabled(false);
@@ -336,6 +355,7 @@ public final class MainActivity extends Activity {
   new AlertDialog.Builder(this).setTitle("Доступные файлы").setItems(names,(d,i)->{try{remember(r.get(i));show(1);download(r.get(i));}catch(Exception e){toast(safeError(e));}}).setNegativeButton("Закрыть",null).show();
  }
  void download(ModelCatalog.Entry e){
+  if(ModelCatalog.installed(modelRoot,e).length()==e.size){startDownload(e);return;}
   new AlertDialog.Builder(this).setTitle("Установить модель?").setMessage(e.label+"\nСкачивание нескольких гигабайт может расходовать мобильный трафик. Рекомендуется Wi-Fi. Совместимость и условия лицензии проверяй перед использованием.")
    .setNegativeButton("Отмена",null).setPositiveButton("Установить",(d,w)->startDownload(e)).show();
  }
@@ -343,7 +363,7 @@ public final class MainActivity extends Activity {
   if(!begin())return;pause=false;downloading=true;lock(true);status.setText("Подготовка "+e.label);
   worker.execute(()->{
    try{File f=ModelCatalog.acquire(modelRoot,e,()->pause||gone,bytes->runOnUiThread(()->{if(!gone&&progress!=null){progress.setProgress((int)(bytes*1000/e.size));status.setText(bytes==e.size?"Проверка SHA-256…":String.format(Locale.ROOT,"%.2f / %.2f ГБ",bytes/1e9,e.size/1e9));}}));
-    done(()->{downloading=false;getPreferences(0).edit().putString("uri",Uri.fromFile(f).toString()).putString("name",e.label).apply();show(1);toast("Модель установлена, SHA-256 совпала");});
+    done(()->{downloading=false;selectModel(Uri.fromFile(f),e.label);});
    }catch(Exception e1){String msg=safeError(e1);done(()->{downloading=false;lock(false);status.setText("Загрузка не завершена: "+msg+". Частичный файл сохранён, если доступен.");});}
   });
  }
@@ -356,7 +376,15 @@ public final class MainActivity extends Activity {
     show(1);toast(ok?"Файлы удалены":"Удалены не все файлы");
    }).show();
  }
- void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,PICK);}
+ void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,PICK);}
+
+ private boolean isModelPicker(){return getIntent().getBooleanExtra(PICK_GM,false);}
+
+ private void selectModel(Uri uri,String name){
+  getPreferences(0).edit().putString("uri",uri.toString()).putString("name",name).apply();
+  if(isModelPicker()){setResult(RESULT_OK);finish();}
+  else{show(1);toast("Ведущий выбран");}
+ }
  void probe(String q){
   if(selectedModel().isEmpty()||q.trim().isEmpty()||q.length()>4000){toast("Выбери модель и тестовый запрос");return;}
   if(!begin())return;String uri=selectedModel();status.setText("Локальная генерация…");
@@ -384,7 +412,7 @@ public final class MainActivity extends Activity {
   try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}catch(Exception ignored){}
   if(name==null||!name.toLowerCase(Locale.ROOT).endsWith(".gguf")){toast("Выбери GGUF");return;}
   try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-   getPreferences(0).edit().putString("uri",uri.toString()).putString("name",name).apply();show(1);toast("Выбрана локальная модель, SHA-256 не проверена");}catch(Exception e){toast("Нет постоянного доступа к файлу");}
+   selectModel(uri,name);}catch(Exception e){toast("Нет постоянного доступа к файлу");}
  }
  void settings(){
   title("Локальная генерация");caption("Увеличение контекста требует памяти. На Pixel начни с 4096 или 8192; при нехватке RAM уменьши размер. Модель загружается заново для каждого ответа.");

@@ -29,14 +29,17 @@ cp "$out/rust-target/aarch64-linux-android/release/libnpr_tokenizer.so" build/na
 gradle --no-daemon assembleRelease
 apk="$(find build/outputs/apk/release -name '*-unsigned.apk' -type f | head -1)"
 test -n "$apk"
+python3 tools/check_apk_runtime.py "$apk"
 "$bt/zipalign" -f -P 16 4 "$apk" "$out/aligned.apk"
-artifact="dist/NPR-GM-1.1.0.apk"
+version="$(sed -n "s/^[[:space:]]*versionName '\([0-9.]*\)'.*/\1/p" build.gradle)"
+test -n "$version"
+artifact="dist/NPR-GM-$version.apk"
 if [ -n "${NPR_SIGNING_KEYSTORE:-}" ]; then
     : "${NPR_SIGNING_STOREPASS:?Signing password required}"
     "$bt/apksigner" sign --ks "$NPR_SIGNING_KEYSTORE" --ks-key-alias "${NPR_SIGNING_ALIAS:-npr-gm}" \
         --ks-pass env:NPR_SIGNING_STOREPASS --out "$artifact" "$out/aligned.apk"
 else
-    artifact="dist/NPR-GM-1.1.0-ci.apk"
+    artifact="dist/NPR-GM-$version-ci.apk"
     keytool -genkeypair -keystore "$out/ci.jks" -storepass android -keypass android \
         -alias ci -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NPR GM CI"
     "$bt/apksigner" sign --ks "$out/ci.jks" --ks-key-alias ci --ks-pass pass:android \

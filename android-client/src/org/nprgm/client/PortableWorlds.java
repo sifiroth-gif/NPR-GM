@@ -2,6 +2,7 @@ package org.nprgm.client;
 
 import android.content.Context;
 import android.net.Uri;
+import android.util.AtomicFile;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -30,6 +31,44 @@ final class PortableWorlds {
     static JSONObject call(Context context, String method, Object... args) throws Exception {
         return new JSONObject(module(context, "portable_mobile").callAttr(method, args).toString());
     }
+
+    static String error(Throwable error) {
+        String message = String.valueOf(error.getMessage());
+        if (message.contains("SQLITE_FULL") || message.contains("No space left") || message.contains("ENOSPC"))
+            return "Освободи место для сохранения кампании.";
+        if (message.contains("no such module: fts5") || message.contains("no such function: json_extract"))
+            return "База телефона не смогла запустить поиск. Код local_database.";
+        if (message.contains("campaign title") || message.contains("hero name") || message.contains("campaign premise")
+            || message.contains("start location")) return "Проверь название, имя героя и вводные кампании.";
+        if (message.contains("backup_engine_checksum") || message.contains("engine_missing"))
+            return "Встроенный движок не прошёл проверку. Код local_engine.";
+        if (error instanceof LinkageError || message.contains("ImportError") || message.contains("ModuleNotFoundError"))
+            return "Не удалось запустить встроенный модуль. Код local_runtime.";
+        return "Кампания не открылась. Код local_campaign.";
+    }
+
+    private static AtomicFile pendingInput(File root) {
+        return new AtomicFile(new File(root, "pending-input.json"));
+    }
+
+    static String pending(File root) throws Exception {
+        AtomicFile file = pendingInput(root);
+        if (!file.getBaseFile().isFile()) return "";
+        try (FileInputStream in = file.openRead()) {
+            return new JSONObject(new String(Campaign.read(in, 65_536), StandardCharsets.UTF_8)).getString("text");
+        }
+    }
+
+    static void holdInput(File root, String text) throws Exception {
+        if (text.isEmpty()) { clearInput(root); return; }
+        byte[] bytes = new JSONObject().put("text", text).toString().getBytes(StandardCharsets.UTF_8);
+        AtomicFile file = pendingInput(root);
+        FileOutputStream out = file.startWrite();
+        try { out.write(bytes); file.finishWrite(out); }
+        catch (IOException e) { file.failWrite(out); throw e; }
+    }
+
+    static void clearInput(File root) { pendingInput(root).delete(); }
 
     static File root(Context context, String id) throws IOException {
         if (id == null || !id.matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))

@@ -9,7 +9,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -22,6 +24,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import com.chaquo.python.PyObject;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
@@ -38,7 +41,7 @@ import java.util.function.Consumer;
 
 /** Main play surface for a locally installed, original campaign. */
 public final class OriginalActivity extends Activity {
-    private static final int EXPORT = 204, RESTORE = 205, MEMORY_MODEL = 206;
+    private static final int EXPORT = 204, RESTORE = 205, MEMORY_MODEL = 206, PICK_GM = 207, PICK_GM_AND_SEND = 208;
     private static final int BG = MainActivity.BG, INK = MainActivity.INK, GOLD = MainActivity.GOLD, MUTED = MainActivity.MUTED;
     private static final int SURFACE = 0xff1d262b, EDGE = 0xff39494d;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -53,6 +56,7 @@ public final class OriginalActivity extends Activity {
     private ProgressBar busyView;
     private JSONObject current;
     private Draft draft;
+    private boolean inputRestored, submitAfterSelection;
     private volatile boolean gone, generating, cancelled;
 
     private static final class Draft {
@@ -75,7 +79,7 @@ public final class OriginalActivity extends Activity {
         snapshots=engine.snapshots(this);
         settings=getSharedPreferences("MainActivity",MODE_PRIVATE);
         createScreen();
-        if(saved!=null) action.setText(saved.getString("input",""));
+        if(saved!=null) { action.setText(saved.getString("input","")); inputRestored=true; }
         Uri imported=saved==null?getIntent().getData():null;
         if(imported!=null && !isLocal()) confirmRestore(imported);
         else if(isLocal() || engine.installed(this)) reload();
@@ -93,7 +97,7 @@ public final class OriginalActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putString("input", action.getText().toString());
+        if(action!=null) state.putString("input", action.getText().toString());
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -157,7 +161,7 @@ public final class OriginalActivity extends Activity {
         toolbar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         titleView = text(heading, engine.title, 22, INK);
         titleView.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-        meta = text(heading, "Подключение кампании", 12, MUTED);
+        meta = text(heading, isLocal()?"Локальное сохранение":"Подключение кампании", 12, MUTED);
         menu = button(toolbar, "⋮", this::showMenu);
         menu.setContentDescription("Меню кампании");
         menu.setMinimumWidth(dp(46)); menu.setMinWidth(dp(46));
@@ -177,7 +181,8 @@ public final class OriginalActivity extends Activity {
         text(setup, isLocal()?"Открытие кампании":"Подключи кампанию", 20, GOLD);
         if(!isLocal()) text(setup, engine == EngineChoice.SHIKI ? "Загрузи исходники NPR и действующее сохранение Шики с GitHub."
               : "Для загрузки закрытой кампании потребуется токен GitHub с правом чтения Bleach-RPG-.", 15, INK);
-        importButton = button(setup, "Загрузить с GitHub", this::importCampaign);
+        importButton = isLocal()?button(setup,"Повторить открытие",this::reload)
+            :button(setup, "Загрузить с GitHub", this::importCampaign);
         restoreButton = button(setup, "Восстановить из файла", this::pickBackup);
         player = text(feed, "", 15, MUTED);
         gm = text(feed, "", 18, INK);
@@ -214,7 +219,16 @@ public final class OriginalActivity extends Activity {
         action.setBackground(surface(SURFACE, 13, EDGE));
         composer.addView(action);
         send = button(composer, "Отправить ведущему", this::generate);
-        cancel = button(composer, "Остановить генерацию", () -> {cancelled=true;LocalQwen.cancel();cancel.setEnabled(false);});
+        action.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) { updateSendLabel(); }
+            @Override public void afterTextChanged(Editable value) { }
+        });
+        cancel = button(composer, "Остановить генерацию", () -> {
+            cancelled=true;
+            try { LocalQwen.cancel(); } catch (LinkageError ignored) { }
+            cancel.setEnabled(false);
+        });
         accept = button(composer, "Принять ход", this::save);
         decline = button(composer, "Отклонить", this::discardDraft);
         LinearLayout reading=new LinearLayout(this);
@@ -234,7 +248,6 @@ public final class OriginalActivity extends Activity {
         boolean hasMemory = ready && current.optBoolean("semantic_files");
         String model = settings.getString("name", "");
         setup.setVisibility(ready ? View.GONE : View.VISIBLE);
-        importButton.setVisibility(isLocal()?View.GONE:View.VISIBLE);
         restoreButton.setVisibility(isLocal()?View.GONE:View.VISIBLE);
         composer.setVisibility(ready ? View.VISIBLE : View.GONE);
         gm.setVisibility(ready ? View.VISIBLE : View.GONE);
@@ -245,8 +258,8 @@ public final class OriginalActivity extends Activity {
         accept.setVisibility(reviewing ? View.VISIBLE : View.GONE);
         decline.setVisibility(reviewing ? View.VISIBLE : View.GONE);
         action.setVisibility(reviewing ? View.GONE : View.VISIBLE);
-        send.setText(isLocal() && ready && current.optInt("local_turns")==0?"Начать игру":"Отправить ведущему");
-        send.setVisibility(reviewing || model.isEmpty() || (engine == EngineChoice.SHIKI && !hasMemory) ? View.GONE : View.VISIBLE);
+        updateSendLabel();
+        send.setVisibility(reviewing ? View.GONE : View.VISIBLE);
         memory.setVisibility(!isLocal() && !hasMemory && !reviewing ? View.VISIBLE : View.GONE);
         index.setVisibility(engine == EngineChoice.BLEACH && hasMemory && !reviewing && ready && !current.optBoolean("semantic_index") ? View.VISIBLE : View.GONE);
         models.setVisibility(model.isEmpty() && !reviewing ? View.VISIBLE : View.GONE);
@@ -255,6 +268,11 @@ public final class OriginalActivity extends Activity {
         search.setVisibility(reviewing ? View.GONE : View.VISIBLE);
         memoryButton.setVisibility(isLocal()&&!reviewing?View.VISIBLE:View.GONE);
         for (View view : new View[]{importButton, restoreButton, memory, index, models, send, accept, decline, search, memoryButton, action, menu}) view.setEnabled(idle);
+    }
+
+    private void updateSendLabel() {
+        boolean opening = isLocal() && current!=null && current.optInt("local_turns")==0 && action.length()==0;
+        send.setText(opening ? "Начать игру" : "Отправить ведущему");
     }
 
     private PyObject module(String name) {
@@ -271,6 +289,10 @@ public final class OriginalActivity extends Activity {
         if(isLocal()) {
             titleView.setText(data.optString("title",engine.title));
             if(at.startsWith("0001-01-01 ")) at=at.substring(11);
+            if(!inputRestored) {
+                if(action.length()==0) action.setText(data.optString("held_input"));
+                inputRestored=true;
+            }
             JSONObject saved=data.optJSONObject("pending_draft");
             if(saved!=null && draft==null){
                 draft=new Draft(saved.optString("cursor"),saved.optString("player"),saved.optString("ticket"),"[]",saved.optString("scene"));
@@ -306,6 +328,7 @@ public final class OriginalActivity extends Activity {
                 feedback.setText(error);
                 if (data != null) finish.accept(data);
                 refresh();
+                submitIfReady();
             });
         });
     }
@@ -319,7 +342,9 @@ public final class OriginalActivity extends Activity {
         if (message.contains("semantic_install_required") || message.contains("semantic_model_missing")) return "Требуется установка модели памяти.";
         if (message.contains("github_http_401") || message.contains("github_http_403") || message.contains("github_http_404")) return "GitHub отклонил запрос. Проверь доступ к репозиторию и срок действия токена.";
         if (message.contains("context_budget") || message.contains("tokenize_failed") || message.contains("source_prompt_budget")) return "Контекст ведущего заполнен. Выбери больший размер в меню кампании.";
-        if (message.contains("model_load_failed") || message.contains("model_not_seekable")) return "Ведущий не загрузился. Выбери совместимый файл GGUF на устройстве.";
+        if (message.contains("model_load_failed") || message.contains("model_not_seekable") || message.contains("model_missing")
+            || message.contains("model_open_failed") || message.contains("unsupported_model") || message.contains("chat_template"))
+            return "Ведущий не загрузился. Выбери совместимый файл GGUF на устройстве. Заявка сохранена.";
         if (message.contains("stale_candidate")) return "Сохранение обновилось. Открой кампанию заново.";
         if (message.contains("cursor_not_folded")) return "На GitHub ещё обрабатывается последний ход. Повтори загрузку после свёртки.";
         if (message.contains("disk_space") || message.contains("ENOSPC")) return "Недостаточно места для операции.";
@@ -327,7 +352,10 @@ public final class OriginalActivity extends Activity {
         if (message.contains("bleach_retry_pending")) return "Есть прерванная запись мира. Открой кампанию заново для восстановления.";
         if (message.contains("backup_checksum")) return "Контрольные суммы резервной копии не совпали.";
         if (message.contains("invalid_redirect")) return "GitHub вернул неподдерживаемый адрес загрузки.";
-        if (message.contains("draft_rejected") || message.contains("incomplete_output")) return "Ведущий не подготовил подходящий ход. Заявка сохранена в поле ввода.";
+        if (message.contains("draft_rejected") || message.contains("incomplete_output") || message.contains("source_round_limit")
+            || message.contains("native_empty")) return "Ведущий не подготовил подходящий ход. Заявка сохранена в поле ввода.";
+        if (isLocal() && (e instanceof LinkageError || message.contains("no such module") || message.contains("ImportError")
+            || message.contains("engine_missing"))) return PortableWorlds.error(e);
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:ValueError: |IOException: )([a-z_0-9]{1,60})(?:$|\\n)").matcher(message);
         String code = m.find() ? m.group(1) : message.matches("[a-z_0-9]{1,60}") ? message : e.getClass().getSimpleName();
         return "Операция прервана · " + code;
@@ -336,7 +364,11 @@ public final class OriginalActivity extends Activity {
     private String rootPath() { return root.getAbsolutePath(); }
 
     private void reload() {
-        work("Открытие сохранения…", () -> call(engine == EngineChoice.BLEACH ? "resume" : "status", rootPath()), this::render);
+        work("Открытие сохранения…", () -> {
+            JSONObject state=call(engine == EngineChoice.BLEACH ? "resume" : "status", rootPath());
+            if(isLocal()) state.put("held_input",PortableWorlds.pending(root));
+            return state;
+        }, this::render);
     }
 
     private void token(Consumer<String> job) {
@@ -373,9 +405,18 @@ public final class OriginalActivity extends Activity {
     }
 
     private void chooseModel() {
-        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        i.putExtra("models", true);
-        startActivity(i);
+        chooseModel(PICK_GM);
+    }
+
+    private void chooseModel(int request) {
+        startActivityForResult(new Intent(this, MainActivity.class).putExtra(MainActivity.PICK_GM,true), request);
+    }
+
+    private void submitIfReady() {
+        if(submitAfterSelection && current!=null && draft==null && !MainActivity.BUSY.get()) {
+            submitAfterSelection=false;
+            generate();
+        }
     }
 
     private void installMemory() {
@@ -410,13 +451,18 @@ public final class OriginalActivity extends Activity {
         String input=action.getText().toString().trim();
         String model=settings.getString("uri", "");
         if ((input.isEmpty() && !(isLocal() && current!=null && current.optInt("local_turns")==0)) || input.length()>8000) {feedback.setText("Введи заявку до 8000 знаков.");return;}
-        if (model.isEmpty()) {chooseModel();return;}
         if (MainActivity.BUSY.get()) return;
-        if (engine == EngineChoice.SHIKI && !current.optBoolean("semantic_files")) {installMemory();return;}
         cancelled=false;
-        LocalQwen.resetCancellation();
+        if (model.isEmpty() || (engine == EngineChoice.SHIKI && !current.optBoolean("semantic_files"))) {
+            Runnable next=model.isEmpty()?()->chooseModel(PICK_GM_AND_SEND):this::memoryModelDialog;
+            if(!isLocal()) {next.run();return;}
+            work("Сохранение заявки…",()->{PortableWorlds.holdInput(root,input);return new JSONObject();},value->next.run());
+            return;
+        }
         generating=true;
         work("Ведущий готовит ход…", () -> {
+            if(isLocal()) PortableWorlds.holdInput(root,input);
+            LocalQwen.resetCancellation();
             try {return generateDraft(model,input);}
             finally {LocalQwen.release();SemanticEncoder.release();}
         }, value -> {
@@ -441,10 +487,21 @@ public final class OriginalActivity extends Activity {
             if(fd==null) throw new IOException("model_open_failed");
             for(int step=0;step<5;step++) {
                 if(cancelled) throw new IOException("cancelled");
-                byte[] answer=LocalQwen.generateStructured(fd.getFd(),instructions,Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.25f);
-                if(answer==null) throw new IOException("native_empty");
-                String raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
-                JSONObject candidate=new JSONObject(raw);
+                String raw;
+                JSONObject candidate;
+                try {
+                    byte[] answer=LocalQwen.generateStructured(fd.getFd(),instructions,Campaign.clean(user).getBytes(StandardCharsets.UTF_8),2048,window,threads,0.25f);
+                    if(answer==null) throw new IOException("native_empty");
+                    raw=MainActivity.sanitizeReply(new String(answer,StandardCharsets.UTF_8));
+                    candidate=new JSONObject(raw);
+                } catch (JSONException | IOException | RuntimeException e) {
+                    if(e instanceof RuntimeException && !"incomplete_output".equals(e.getMessage())
+                        && !"empty_generation".equals(e.getMessage())) throw e;
+                    if(repaired || step==4) throw new IOException("incomplete_output",e);
+                    repaired=true;
+                    user+="\nВерни один завершённый JSON. Сократи сцену, сохрани заявку и подтверждённые факты.";
+                    continue;
+                }
                 JSONArray requests=candidate.optJSONArray("requests");
                 if(isLocal() && requests!=null && requests.length()==0) {
                     candidate.remove("requests");
@@ -479,7 +536,11 @@ public final class OriginalActivity extends Activity {
         Draft accepted=draft;
         cancelled=false;
         work("Сохранение проверенного хода…", () -> {
-            try {return call("commit",rootPath(),accepted.cursor,accepted.player,accepted.json,accepted.opened);}
+            try {
+                JSONObject result=call("commit",rootPath(),accepted.cursor,accepted.player,accepted.json,accepted.opened);
+                if(isLocal()) PortableWorlds.clearInput(root);
+                return result;
+            }
             finally {SemanticEncoder.release();}
         }, value -> {draft=null;action.setText("");render(value);});
     }
@@ -626,6 +687,12 @@ public final class OriginalActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==PICK_GM || request==PICK_GM_AND_SEND) {
+            refresh();
+            submitAfterSelection=result==RESULT_OK && request==PICK_GM_AND_SEND;
+            submitIfReady();
+            return;
+        }
         if(result!=RESULT_OK || data==null || data.getData()==null) return;
         Uri uri=data.getData();
         cancelled=false;

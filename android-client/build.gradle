@@ -7,11 +7,11 @@ android {
     compileSdk 35
     buildToolsVersion "35.0.0"
     defaultConfig {
-        applicationId 'org.nprgm.autonomous'
+        applicationId 'org.nprgm.offline'
         minSdk 26
         targetSdk 35
-        versionCode 110
-        versionName '1.1.0'
+        versionCode 111
+        versionName '1.1.1'
         ndk { abiFilters 'arm64-v8a' }
     }
     sourceSets {
